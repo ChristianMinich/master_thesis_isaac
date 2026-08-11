@@ -6,11 +6,13 @@ from __future__ import annotations
 
 from core.scene import Scene
 from scenes.empty_scene import EmptyScene
+from scenes.garage_scene import GarageScene
 from scenes.room_scene import RoomScene
 
 SCENE_REGISTRY: dict[str, type[Scene]] = {
     RoomScene.name: RoomScene,
     EmptyScene.name: EmptyScene,
+    GarageScene.name: GarageScene,
 }
 
 
