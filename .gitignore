@@ -1,1 +1,4 @@
 venv/
+
+# Generated synthetic vision datasets (images/labels) -- see isaac_unitree_starter/generate_dataset.py
+isaac_unitree_starter/datasets/
