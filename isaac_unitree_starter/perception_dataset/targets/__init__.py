@@ -12,10 +12,12 @@ yolo_export.py.
 from __future__ import annotations
 
 from perception_dataset.targets.base import DatasetTarget
+from perception_dataset.targets.go2_garage import GO2_GARAGE_TARGET
 from perception_dataset.targets.go2_room import GO2_ROOM_TARGET
 
 TARGET_REGISTRY: dict[str, DatasetTarget] = {
     GO2_ROOM_TARGET.registry.name: GO2_ROOM_TARGET,
+    GO2_GARAGE_TARGET.registry.name: GO2_GARAGE_TARGET,
 }
 
 

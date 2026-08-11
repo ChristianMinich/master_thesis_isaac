@@ -1,0 +1,198 @@
+"""Deterministic evaluation of a trained checkpoint on the Go2 door-navigation task.
+
+Reports: success rate, collision rate, fall rate, timeout rate, mean return, final
+position error, final yaw error, time-to-goal, path length, episode length.
+
+Example:
+    evaluate.py --checkpoint rl/isaac_lab/logs/go2_door_nav/2026-.../model_1000.pt \\
+        --num_envs 64 --num_episodes 200 --headless
+    evaluate.py --checkpoint ... --video --headless   # save an mp4 of the deterministic rollout
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import os
+
+from isaaclab.app import AppLauncher
+
+parser = argparse.ArgumentParser(description="Evaluate a trained Go2 door-navigation policy")
+parser.add_argument("--checkpoint", type=str, required=True, help="Path to the RSL-RL model_*.pt checkpoint")
+parser.add_argument("--num_envs", type=int, default=64)
+parser.add_argument("--num_episodes", type=int, default=200, help="Stop once this many episodes have finished")
+parser.add_argument("--recurrent", action="store_true", help="Must match how the checkpoint was trained")
+parser.add_argument("--vision", action="store_true", help="Must match how the checkpoint was trained")
+parser.add_argument("--seed", type=int, default=123)
+parser.add_argument("--video", action="store_true")
+parser.add_argument("--video_length", type=int, default=400)
+parser.add_argument("--out", type=str, default=None, help="Optional path to dump the metrics summary as JSON")
+AppLauncher.add_app_launcher_args(parser)
+args_cli, _ = parser.parse_known_args()
+
+if args_cli.video or args_cli.vision:
+    args_cli.enable_cameras = True
+
+app_launcher = AppLauncher(args_cli)
+simulation_app = app_launcher.app
+
+# -- everything below needs the simulation app already running --
+import torch  # noqa: E402
+import gymnasium as gym  # noqa: E402
+from rsl_rl.runners import OnPolicyRunner  # noqa: E402
+
+from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
+
+from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper, handle_deprecated_rsl_rl_cfg  # noqa: E402
+
+from rl.isaac_lab.agents.rsl_rl_ppo_cfg import (  # noqa: E402
+    DoorNavPPORunnerCfg,
+    DoorNavRecurrentPPORunnerCfg,
+    DoorNavVisionPPORunnerCfg,
+)
+from rl.isaac_lab.door_nav_env_cfg import DoorNavEnvCfg_PLAY, DoorNavVisionEnvCfg_PLAY  # noqa: E402
+from rl.isaac_lab.terminations import is_collision, is_fall, is_success  # noqa: E402
+from rl.isaac_lab.terminations import pos_error as pos_error_fn  # noqa: E402
+from rl.isaac_lab.terminations import yaw_error as yaw_error_fn  # noqa: E402
+
+
+class EpisodeTracker:
+    def __init__(self, num_envs: int, device: torch.device) -> None:
+        self.ep_return = torch.zeros(num_envs, device=device)
+        self.ep_length = torch.zeros(num_envs, dtype=torch.long, device=device)
+        self.ep_path_length = torch.zeros(num_envs, device=device)
+        self.finished: list[dict] = []
+
+    def step(self, reward, path_delta, terminated, truncated, pos_err, yaw_err, success, collision, fall) -> None:
+        self.ep_return += reward
+        self.ep_length += 1
+        self.ep_path_length += path_delta
+
+        done = terminated | truncated
+        for i in torch.nonzero(done, as_tuple=False).squeeze(-1).tolist():
+            self.finished.append(
+                {
+                    "return": self.ep_return[i].item(),
+                    "length": self.ep_length[i].item(),
+                    "path_length": self.ep_path_length[i].item(),
+                    "success": bool(success[i].item()),
+                    "collision": bool(collision[i].item()),
+                    "fall": bool(fall[i].item()),
+                    "timeout": bool(truncated[i].item()),
+                    "final_pos_error": pos_err[i].item(),
+                    "final_yaw_error": yaw_err[i].item(),
+                    "time_to_goal": self.ep_length[i].item() if success[i] else None,
+                }
+            )
+            self.ep_return[i] = 0.0
+            self.ep_length[i] = 0
+            self.ep_path_length[i] = 0.0
+
+    def summary(self) -> dict:
+        n = len(self.finished)
+        if n == 0:
+            return {"num_episodes": 0}
+
+        def mean(key, predicate=None):
+            vals = [e[key] for e in self.finished if predicate is None or predicate(e)]
+            return sum(vals) / len(vals) if vals else float("nan")
+
+        goal_times = [e["time_to_goal"] for e in self.finished if e["time_to_goal"] is not None]
+        return {
+            "num_episodes": n,
+            "success_rate": mean("success"),
+            "collision_rate": mean("collision"),
+            "fall_rate": mean("fall"),
+            "timeout_rate": mean("timeout"),
+            "mean_return": mean("return"),
+            "mean_episode_length": mean("length"),
+            "mean_path_length": mean("path_length"),
+            "mean_final_pos_error": mean("final_pos_error"),
+            "mean_final_yaw_error": mean("final_yaw_error"),
+            "mean_time_to_goal": (sum(goal_times) / len(goal_times)) if goal_times else float("nan"),
+        }
+
+
+def main() -> None:
+    torch.manual_seed(args_cli.seed)
+
+    env_cfg = DoorNavVisionEnvCfg_PLAY() if args_cli.vision else DoorNavEnvCfg_PLAY()
+    env_cfg.scene.num_envs = args_cli.num_envs
+    env_cfg.sim.device = args_cli.device
+    env_cfg.seed = args_cli.seed
+
+    if args_cli.vision:
+        agent_cfg = DoorNavVisionPPORunnerCfg()
+    elif args_cli.recurrent:
+        agent_cfg = DoorNavRecurrentPPORunnerCfg()
+    else:
+        agent_cfg = DoorNavPPORunnerCfg()
+    agent_cfg.device = args_cli.device
+
+    import importlib.metadata as metadata
+
+    agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, metadata.version("rsl-rl-lib"))
+
+    env = ManagerBasedRLEnv(cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
+    dt = env_cfg.sim.dt * env_cfg.decimation
+
+    if args_cli.video:
+        video_dir = os.path.join(os.path.dirname(args_cli.checkpoint), "videos", "eval")
+        env = gym.wrappers.RecordVideo(
+            env,
+            video_folder=video_dir,
+            step_trigger=lambda step: step == 0,
+            video_length=args_cli.video_length,
+            disable_logger=True,
+        )
+        print(f"[evaluate] recording video to: {video_dir}")
+
+    env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
+
+    runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
+    runner.load(args_cli.checkpoint)
+    policy = runner.get_inference_policy(device=env.unwrapped.device)
+
+    tracker = EpisodeTracker(args_cli.num_envs, env.unwrapped.device)
+    obs = env.get_observations()
+
+    while len(tracker.finished) < args_cli.num_episodes:
+        with torch.inference_mode():
+            actions = policy(obs)
+            obs, rewards, dones, extras = env.step(actions)
+
+        base_env = env.unwrapped
+        terminated = ~extras.get("time_outs", torch.zeros_like(dones, dtype=torch.bool))
+        terminated = terminated & dones.bool()
+        truncated = extras.get("time_outs", torch.zeros_like(dones, dtype=torch.bool)).bool()
+
+        robot = base_env.scene["robot"]
+        path_delta = torch.linalg.norm(robot.data.root_lin_vel_b.torch[:, :2], dim=-1) * dt
+
+        tracker.step(
+            reward=rewards,
+            path_delta=path_delta,
+            terminated=terminated,
+            truncated=truncated,
+            pos_err=pos_error_fn(base_env),
+            yaw_err=yaw_error_fn(base_env),
+            success=is_success(base_env),
+            collision=is_collision(base_env),
+            fall=is_fall(base_env),
+        )
+
+    summary = tracker.summary()
+    print(json.dumps(summary, indent=2))
+    if args_cli.out:
+        os.makedirs(os.path.dirname(args_cli.out) or ".", exist_ok=True)
+        with open(args_cli.out, "w") as f:
+            json.dump(summary, f, indent=2)
+        print(f"[evaluate] wrote metrics to {args_cli.out}")
+
+    env.close()
+
+
+if __name__ == "__main__":
+    main()
+    simulation_app.close()

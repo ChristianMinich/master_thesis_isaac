@@ -4,13 +4,18 @@ semantic labels driven by a perception_dataset ClassRegistry rather than
 manual annotation.
 
 Reuses the same components as main.py/replicator_demo.py (Scene, Go2Robot,
-RandomWalkController) so the robot wanders the scene like it would live,
-giving varied camera viewpoints "for free"; perception_dataset/ adds the
-labeling, dataset camera, domain randomization, and export logic on top
-without touching any of those existing components.
+controllers/registry.py's movement policies) so the robot drives around the
+scene like it would live, giving varied camera viewpoints "for free";
+perception_dataset/ adds the labeling, dataset camera, domain randomization,
+and export logic on top without touching any of those existing components.
+
+--target and --controller are independent axes (see perception_dataset/targets
+and controllers/registry.py for the registered options) -- generate_dataset_batch.py
+runs many combinations of both, each as its own subprocess, and merges the
+results into one combined dataset.
 
 Usage:
-    <isaacsim>/python.sh generate_dataset.py --target go2_room --num-frames 200
+    <isaacsim>/python.sh generate_dataset.py --target go2_room --controller random_walk --num-frames 200
     <isaacsim>/python.sh generate_dataset.py --num-frames 20 --test   # quick smoke run
 """
 
@@ -18,9 +23,15 @@ from isaacsim import SimulationApp
 
 import argparse
 import os
+import time
 
 parser = argparse.ArgumentParser(description="Generate a YOLO dataset from the Go2 onboard camera via Replicator")
 parser.add_argument("--target", default="go2_room", help="Registered dataset target (see perception_dataset/targets)")
+parser.add_argument(
+    "--controller",
+    default="random_walk",
+    help="Registered movement policy driving the Go2 while capturing (see controllers/registry.py)",
+)
 parser.add_argument("--num-frames", type=int, default=200, help="Number of randomized captures to take")
 parser.add_argument("--train-split", type=float, default=0.85, help="Fraction of frames assigned to the train split")
 parser.add_argument("--seed", type=int, default=0, help="Seed for the train/val split and Go2 pose randomization")
@@ -63,7 +74,7 @@ from isaacsim.core.simulation_manager import SimulationManager
 from isaacsim.core.simulation_manager.impl.isaac_events import IsaacEvents
 
 import app_config as config
-from controllers.random_walk_controller import RandomWalkController
+from controllers.registry import build_controller
 from perception_dataset import randomizers
 from perception_dataset.capture import DEFAULT_RESOLUTION, build_render_product, create_dataset_camera
 from perception_dataset.preview import render_debug_previews
@@ -81,9 +92,44 @@ STARTER_ROOT = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DATASETS_ROOT = os.path.join(STARTER_ROOT, "datasets")
 
 
+def _patch_replicator_np_writer() -> None:
+    """Work around a numpy>=2 / Replicator core incompatibility: the pinned
+    omni.replicator.core's write_np() unconditionally passes fix_imports to
+    np.save(), a kwarg numpy dropped. Left unpatched, every
+    bounding_box_2d_tight .npy write silently fails in the backend worker
+    thread and the exported dataset ends up with zero boxes.
+    """
+    import io as _io
+
+    import numpy as _np
+    from omni.replicator.core.scripts import functional as _rep_functional
+    from omni.replicator.core.scripts.backends import dispatcher as _rep_dispatcher
+    from omni.replicator.core.scripts.functional import io_functions as _rep_io
+
+    def _write_np_compat(path, data, backend_instance=None, allow_pickle=True, fix_imports=True):
+        if backend_instance is None:
+            backend_instance = _rep_io._get_disk_backend()
+        if hasattr(data, "numpy"):
+            data = data.numpy()
+        buf = _io.BytesIO()
+        _np.save(buf, data, allow_pickle=allow_pickle)
+        backend_instance.write_blob(path, buf.getvalue())
+
+    # BasicWriter calls this via `F.write_np` (F = the `functional` package),
+    # which has its own imported name binding separate from io_functions.write_np
+    # and backends.dispatcher.write_np -- all three must be patched.
+    _rep_io.write_np = _write_np_compat
+    _rep_dispatcher.write_np = _write_np_compat
+    _rep_functional.write_np = _write_np_compat
+
+
 def main() -> None:
     target = get_target(args.target)
-    out_dir = args.out_dir or os.path.join(DEFAULT_DATASETS_ROOT, target.registry.name)
+    # Resolve to absolute: Replicator's DiskBackend silently resolves a relative
+    # output_dir against its own default root (~/omni.replicator_out/) instead of
+    # the process cwd, which would desync it from this script's own os.path-based
+    # (cwd-relative) checks on raw_dir below.
+    out_dir = os.path.abspath(args.out_dir or os.path.join(DEFAULT_DATASETS_ROOT, target.registry.name))
     raw_dir = os.path.join(out_dir, "_replicator_raw")
 
     SimulationManager.set_backend(config.PHYSICS_BACKEND)
@@ -91,7 +137,8 @@ def main() -> None:
     SimulationManager.set_physics_dt(config.PHYSICS_DT)
     RenderingManager.set_dt(config.RENDERING_DT)
 
-    print(f">>> [gendata] building scene {target.scene_name!r} for target {target.registry.name!r}", flush=True)
+    print(f">>> [gendata] building scene {target.scene_name!r} for target {target.registry.name!r} "
+          f"(controller={args.controller!r})", flush=True)
     define_prim("/World/PhysicsScene", "PhysicsScene")
     scene_info = get_scene(target.scene_name).build()
 
@@ -109,6 +156,7 @@ def main() -> None:
     render_product = build_render_product(camera_prim_path, DEFAULT_RESOLUTION)
 
     print(">>> [gendata] setting up Replicator SDG (BasicWriter: rgb + bounding_box_2d_tight)", flush=True)
+    _patch_replicator_np_writer()
     rep.orchestrator.set_capture_on_play(False)
     backend = rep.backends.get("DiskBackend")
     backend.initialize(output_dir=raw_dir)
@@ -126,7 +174,8 @@ def main() -> None:
 
     SimulationManager.register_callback(on_physics_step, IsaacEvents.POST_PHYSICS_STEP)
 
-    driver = RandomWalkController(
+    driver = build_controller(
+        args.controller,
         command_device=config.PHYSICS_DEVICE,
         go2_controller=go2.controller,
         bounds_half_extent=scene_info.bounds_half_extent,
@@ -164,6 +213,17 @@ def main() -> None:
 
     print(">>> [gendata] waiting for writes to finish", flush=True)
     rep.orchestrator.wait_until_complete()
+    # wait_until_complete() gives up after a fixed number of app-update attempts
+    # rather than actual elapsed time, so the disk backend's writer thread can
+    # still have frames in flight (esp. bounding_box_2d_tight .npy writes) when
+    # it returns -- poll for the remaining files instead of trusting it blindly.
+    _drain_deadline = time.monotonic() + 15.0
+    while time.monotonic() < _drain_deadline:
+        _written_so_far = sum(1 for f in os.listdir(raw_dir) if f.startswith("rgb_") and f.endswith(".png"))
+        if _written_so_far >= args.num_frames:
+            break
+        simulation_app.update()
+        time.sleep(0.05)
     writer.detach()
     render_product.destroy()
 

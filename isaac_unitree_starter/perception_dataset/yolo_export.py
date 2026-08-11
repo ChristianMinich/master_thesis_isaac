@@ -163,18 +163,24 @@ def export_dataset(
                 label_text + ("\n" if boxes else "")
             )
 
-    _write_dataset_yaml(out_dir, registry)
+    write_dataset_yaml(out_dir, registry.classes)
 
     return {"num_frames": len(frame_ids), "num_train": len(train_ids), "num_val": len(val_ids), "num_boxes": num_boxes}
 
 
-def _write_dataset_yaml(out_dir: Path, registry: ClassRegistry) -> None:
+def write_dataset_yaml(out_dir: Path, classes: list[str]) -> None:
+    """Write a dataset.yaml in Ultralytics YOLO's expected format.
+
+    Shared with perception_dataset/merge_dataset.py, which writes one for a
+    merged set of shards whose combined class list isn't any single target's
+    ClassRegistry.
+    """
     lines = [
         f"path: {out_dir.resolve()}",
         "train: images/train",
         "val: images/val",
-        f"nc: {len(registry.classes)}",
+        f"nc: {len(classes)}",
         "names:",
     ]
-    lines += [f"  {i}: {name}" for i, name in enumerate(registry.classes)]
+    lines += [f"  {i}: {name}" for i, name in enumerate(classes)]
     (out_dir / "dataset.yaml").write_text("\n".join(lines) + "\n")

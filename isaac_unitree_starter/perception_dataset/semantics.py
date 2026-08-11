@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import carb
 import omni.usd
-from isaacsim.core.utils.semantics import add_update_semantics
+from isaacsim.core.utils.semantics import add_labels
 
 from perception_dataset.class_registry import ClassRegistry
 
@@ -32,6 +32,6 @@ def label_scene_objects(registry: ClassRegistry) -> int:
         if not prim.IsValid():
             carb.log_warn(f"label_scene_objects: no prim at {prim_path!r} (expected class {class_name!r})")
             continue
-        add_update_semantics(prim, semantic_label=class_name, type_label="class")
+        add_labels(prim, labels=[class_name], instance_name="class")
         labeled += 1
     return labeled
