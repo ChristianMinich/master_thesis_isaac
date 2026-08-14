@@ -1,4 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+
+# Virtual environments
 venv/
+.venv/
+
+# Caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Editors / OS
+.DS_Store
+.vscode/
+.idea/
+
+# Isaac Lab RL training outputs (checkpoints, tensorboard events, exported policies)
+rl/isaac_lab/logs/
+rl/general/runs/
+
+# Benchmark run outputs (results.json, logs) -- keep dir via .gitkeep
+runs/*
+!runs/.gitkeep
+
+# Shared episode dataset storage -- keep dir via .gitkeep
+data/episodes/*
+!data/episodes/.gitkeep
 
 # Generated synthetic vision datasets (images/labels) -- see isaac_unitree_starter/generate_dataset.py
 isaac_unitree_starter/datasets/
