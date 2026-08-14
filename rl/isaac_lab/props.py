@@ -1,10 +1,10 @@
-"""Warehouse clutter props, ported from GarageScene._build_props (same assets, same local
-placement -- "clear of the doorway corridor and spawn point").
+"""Room furniture, ported from RoomScene._build_furniture (same assets, same local
+placement) plus its primitive ObstacleBox.
 
-Referenced prop USDs ship as visual-only geometry (no baked-in collision), matching
-GarageScene's own comment on this. Isaac Lab's declarative `UsdFileCfg.collision_props`
+Referenced furniture USDs ship as visual-only geometry (no baked-in collision), matching
+RoomScene's own comment on this. Isaac Lab's declarative `UsdFileCfg.collision_props`
 only *modifies* prims that already have CollisionAPI applied -- it doesn't apply the API
-fresh -- so it silently does nothing for these assets. Reused GarageScene's fix: walk the
+fresh -- so it silently does nothing for these assets. Reused RoomScene's fix: walk the
 referenced subtree after spawn and apply CollisionAPI + convex-hull MeshCollisionAPI to
 every Mesh prim, via a "startup" event (see events.py) since InteractiveSceneCfg has no
 spawn-time imperative hook.
@@ -21,35 +21,49 @@ from isaaclab.assets import AssetBaseCfg
 from isaaclab.envs import ManagerBasedEnv
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 
-PALLET_USD = f"{ISAAC_NUCLEUS_DIR}/Props/Pallet/pallet.usd"
-KLT_BIN_USD = f"{ISAAC_NUCLEUS_DIR}/Props/KLT_Bin/small_KLT.usd"
-DOLLY_USD = f"{ISAAC_NUCLEUS_DIR}/Props/Dolly/dolly.usd"
-CABINET_USD = f"{ISAAC_NUCLEUS_DIR}/Props/Sektion_Cabinet/sektion_cabinet_instanceable.usd"
-TRAFFIC_CONE_USD = f"{ISAAC_NUCLEUS_DIR}/Environments/Simple_Warehouse/Props/S_TrafficCone.usd"
-WET_FLOOR_SIGN_USD = f"{ISAAC_NUCLEUS_DIR}/Environments/Simple_Warehouse/Props/S_WetFloorSign.usd"
+OFFICE_PROPS_DIR = f"{ISAAC_NUCLEUS_DIR}/Environments/Office/Props"
+TABLE_A_USD = f"{OFFICE_PROPS_DIR}/SM_TableA.usd"
+TABLE_B_USD = f"{OFFICE_PROPS_DIR}/SM_TableB.usd"
+CHAIR_USD = f"{OFFICE_PROPS_DIR}/SM_ChairOffice.usd"
 
-# (name, usd_path, local (x, y, z)) -- same local positions as GarageScene._build_props.
+# (name, usd_path, local (x, y, z)) -- same local positions as RoomScene._build_furniture.
+# Referenced (non-primitive) furniture; the primitive ObstacleBox is handled separately below.
 PROP_LAYOUT: list[tuple[str, str, tuple[float, float, float]]] = [
-    ("CabinetA", CABINET_USD, (-3.2, 2.2, 0.0)),
-    ("PalletA", PALLET_USD, (3.0, 2.2, 0.0)),
-    ("KLTBinA", KLT_BIN_USD, (2.3, 2.2, 0.0)),
-    ("PalletB", PALLET_USD, (3.0, -1.8, 0.0)),
-    ("KLTBinB", KLT_BIN_USD, (2.3, -1.8, 0.0)),
-    ("DollyA", DOLLY_USD, (-3.0, -1.8, 0.0)),
-    ("TrafficConeA", TRAFFIC_CONE_USD, (-1.8, 0.5, 0.0)),
-    ("TrafficConeB", TRAFFIC_CONE_USD, (1.8, -0.5, 0.0)),
-    ("WetFloorSignA", WET_FLOOR_SIGN_USD, (2.2, 1.0, 0.0)),
+    ("TableA", TABLE_A_USD, (2.0, 1.5, 0.0)),
+    ("TableB", TABLE_B_USD, (-2.0, 1.5, 0.0)),
+    ("ChairA1", CHAIR_USD, (2.0, 0.7, 0.0)),
+    ("ChairA2", CHAIR_USD, (2.0, 2.3, 0.0)),
+    ("ChairB1", CHAIR_USD, (-2.0, 0.7, 0.0)),
+    ("ChairB2", CHAIR_USD, (-2.0, 2.3, 0.0)),
 ]
+
+# Primitive box obstacle -- built with CuboidCfg (real collision from spawn, like the
+# walls) rather than a referenced USD, so it's not part of PROP_LAYOUT's post-spawn
+# collision-fixup loop.
+OBSTACLE_BOX_NAME = "ObstacleBox"
+OBSTACLE_BOX_LOCAL_POS = (1.0, -1.2, 0.25)
+OBSTACLE_BOX_SIZE = (0.5, 0.5, 0.5)
+OBSTACLE_BOX_COLOR = (0.8, 0.3, 0.2)
 
 
 def prop_cfg(name: str, usd_path: str, pos: tuple[float, float, float]) -> AssetBaseCfg:
-    """One AssetBaseCfg for a prop -- called individually per named class attribute in
-    DoorNavSceneCfg (configclass reflects on class-body assignments directly; a dict of
-    cfgs spliced in after the fact wouldn't register as dataclass fields)."""
+    """One AssetBaseCfg for a referenced furniture prop -- called individually per named
+    class attribute in DoorNavSceneCfg (configclass reflects on class-body assignments
+    directly; a dict of cfgs spliced in after the fact wouldn't register as dataclass fields)."""
     return AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/" + name,
         spawn=sim_utils.UsdFileCfg(usd_path=usd_path),
         init_state=AssetBaseCfg.InitialStateCfg(pos=pos),
+    )
+
+
+def obstacle_box_cfg() -> AssetBaseCfg:
+    return AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/" + OBSTACLE_BOX_NAME,
+        spawn=sim_utils.CuboidCfg(
+            size=OBSTACLE_BOX_SIZE, collision_props=sim_utils.CollisionPropertiesCfg(collision_enabled=True)
+        ),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=OBSTACLE_BOX_LOCAL_POS),
     )
 
 
@@ -66,7 +80,8 @@ def _apply_collision_to_meshes(stage: Usd.Stage, prim_path: str) -> None:
 
 
 def apply_prop_collision(env: ManagerBasedEnv, env_ids: torch.Tensor) -> None:
-    """Startup event: give every cloned prop instance real collision geometry."""
+    """Startup event: give every cloned furniture instance real collision geometry
+    (ObstacleBox already has collision from its CuboidCfg spawn, so it's skipped here)."""
     stage = omni.usd.get_context().get_stage()
     for env_prim_path in env.scene.env_prim_paths:
         for name, _, _ in PROP_LAYOUT:

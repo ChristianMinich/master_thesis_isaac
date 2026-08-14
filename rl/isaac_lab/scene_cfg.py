@@ -1,13 +1,15 @@
-"""Door-navigation scene: garage bay geometry ported from
-isaac_unitree_starter/scenes/garage_scene.py (same dimensions/door placement) into a
-declarative, clonable Isaac Lab InteractiveSceneCfg -- GarageScene's imperative
-USD-authoring calls don't support Isaac Lab's per-env cloning, so the geometry is
-re-declared here rather than reused literally; the design (closed door filling the
-south-wall gap, room dimensions) is unchanged.
+"""Door-navigation scene: room geometry ported from
+isaac_unitree_starter/scenes/room_scene.py (same dimensions/doorway placement, same
+furniture) into a declarative, clonable Isaac Lab InteractiveSceneCfg -- RoomScene's
+imperative USD-authoring calls don't support Isaac Lab's per-env cloning, so the geometry
+is re-declared here rather than reused literally; the room dimensions/furniture layout are
+unchanged, but a closed door leaf is added (RoomScene's own doorway is a physically open
+gap -- fine for a robot just walking through, but "position in front of the door and stop"
+needs an actual door object to approach and not pass through, so this borrows
+GarageScene's closed-door-leaf treatment, sized to this room's doorway).
 
-The door is deliberately static (like GarageScene's) and centered at local
-(0, -GARAGE_HALF_Y, .) in every cloned env -- see door_geometry.py for the
-target-pose math derived from it.
+The door is centered at local (0, -ROOM_HALF_Y, .) in every cloned env -- see
+door_geometry.py for the target-pose math derived from it.
 """
 
 from __future__ import annotations
@@ -21,13 +23,13 @@ from isaaclab.utils.configclass import configclass
 from rl.isaac_lab.door_geometry import (
     DOOR_HEIGHT,
     DOOR_THICKNESS,
-    DOOR_WIDTH,
-    GARAGE_HALF_X,
-    GARAGE_HALF_Y,
+    DOORWAY_WIDTH,
+    ROOM_HALF_X,
+    ROOM_HALF_Y,
     WALL_HEIGHT,
     WALL_THICKNESS,
 )
-from rl.isaac_lab.props import PROP_LAYOUT, prop_cfg
+from rl.isaac_lab.props import PROP_LAYOUT, obstacle_box_cfg, prop_cfg
 from rl.isaac_lab.robot_cfg import build_go2_articulation_cfg
 from rl.isaac_lab.sensors import build_lidar_cfg
 
@@ -47,18 +49,20 @@ def _wall_cfg(prim_path: str, pos: tuple[float, float, float], size: tuple[float
     )
 
 
-# Geometry, precomputed once at module scope (mirrors GarageScene._build_walls_and_door's math) so the
-# @configclass class body below only assigns Cfg fields -- configclass reflects on class-body assignments,
-# so stray scratch variables there would risk being picked up as (mis-typed) dataclass fields.
-_HX, _HY, _T, _H = GARAGE_HALF_X, GARAGE_HALF_Y, WALL_THICKNESS, WALL_HEIGHT
-_DOOR_HALF = DOOR_WIDTH / 2.0
+# Geometry, precomputed once at module scope (mirrors RoomScene._build_walls' math) so the
+# @configclass class body below only assigns Cfg fields -- configclass reflects on class-body
+# assignments, so stray scratch variables there would risk being picked up as (mis-typed)
+# dataclass fields.
+_HX, _HY, _T, _H = ROOM_HALF_X, ROOM_HALF_Y, WALL_THICKNESS, WALL_HEIGHT
+_DOOR_HALF = DOORWAY_WIDTH / 2.0
 _Z_CENTER = _H / 2.0
 _SOUTH_SEGMENT_WIDTH = _HX - _DOOR_HALF
 
 
 @configclass
 class DoorNavSceneCfg(InteractiveSceneCfg):
-    """Go2 + a closed garage door, cloned across num_envs parallel environments."""
+    """Go2 in a room with an open doorway + office furniture, cloned across num_envs
+    parallel environments."""
 
     ground = AssetBaseCfg(
         prim_path="/World/ground",
@@ -70,7 +74,7 @@ class DoorNavSceneCfg(InteractiveSceneCfg):
     contact_forces = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/.*", history_length=3, track_air_time=False)
     lidar = build_lidar_cfg()
 
-    # -- garage bay walls (dimensions/placement match GarageScene exactly) --
+    # -- room walls with an open doorway gap (dimensions/placement match RoomScene exactly) --
     wall_north = _wall_cfg("{ENV_REGEX_NS}/WallNorth", (0.0, _HY, _Z_CENTER), (2 * _HX + 2 * _T, _T, _H))
     wall_south_west = _wall_cfg(
         "{ENV_REGEX_NS}/WallSouthWest",
@@ -88,7 +92,7 @@ class DoorNavSceneCfg(InteractiveSceneCfg):
     door = AssetBaseCfg(
         prim_path="{ENV_REGEX_NS}/Door",
         spawn=sim_utils.CuboidCfg(
-            size=(DOOR_WIDTH, DOOR_THICKNESS, DOOR_HEIGHT),
+            size=(DOORWAY_WIDTH, DOOR_THICKNESS, DOOR_HEIGHT),
             collision_props=sim_utils.CollisionPropertiesCfg(collision_enabled=True),
         ),
         init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, -_HY, _Z_CENTER)),
@@ -99,15 +103,13 @@ class DoorNavSceneCfg(InteractiveSceneCfg):
         spawn=sim_utils.DomeLightCfg(intensity=1000.0, color=(0.9, 0.9, 0.95)),
     )
 
-    # -- warehouse clutter (ported from GarageScene._build_props, same layout; PROP_LAYOUT in
+    # -- office furniture (ported from RoomScene._build_furniture, same layout; PROP_LAYOUT in
     # props.py is the single source of truth for names/assets/positions here -- collision is
     # applied post-spawn by events.py's apply_prop_collision startup event, see props.py) --
-    prop_cabinet_a = prop_cfg(*PROP_LAYOUT[0])
-    prop_pallet_a = prop_cfg(*PROP_LAYOUT[1])
-    prop_klt_bin_a = prop_cfg(*PROP_LAYOUT[2])
-    prop_pallet_b = prop_cfg(*PROP_LAYOUT[3])
-    prop_klt_bin_b = prop_cfg(*PROP_LAYOUT[4])
-    prop_dolly_a = prop_cfg(*PROP_LAYOUT[5])
-    prop_traffic_cone_a = prop_cfg(*PROP_LAYOUT[6])
-    prop_traffic_cone_b = prop_cfg(*PROP_LAYOUT[7])
-    prop_wet_floor_sign_a = prop_cfg(*PROP_LAYOUT[8])
+    prop_table_a = prop_cfg(*PROP_LAYOUT[0])
+    prop_table_b = prop_cfg(*PROP_LAYOUT[1])
+    prop_chair_a1 = prop_cfg(*PROP_LAYOUT[2])
+    prop_chair_a2 = prop_cfg(*PROP_LAYOUT[3])
+    prop_chair_b1 = prop_cfg(*PROP_LAYOUT[4])
+    prop_chair_b2 = prop_cfg(*PROP_LAYOUT[5])
+    obstacle_box = obstacle_box_cfg()

@@ -1,7 +1,7 @@
 """Reset randomization + light domain randomization.
 
-Robot spawn position/orientation is randomized uniformly inside the garage bay
-(with wall clearance); the door itself is static (see door_geometry.py). Mass and
+Robot spawn position/orientation is randomized uniformly inside the room
+(with wall clearance); the doorway itself is static (see door_geometry.py). Mass and
 push randomization reuse isaaclab.envs.mdp's existing event terms rather than
 reimplementing domain randomization.
 """
@@ -13,7 +13,7 @@ from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils.configclass import configclass
 
-from rl.isaac_lab.door_geometry import GARAGE_HALF_X, GARAGE_HALF_Y
+from rl.isaac_lab.door_geometry import ROOM_HALF_X, ROOM_HALF_Y
 from rl.isaac_lab.props import apply_prop_collision
 from rl.isaac_lab.visuals import color_static_geometry
 
@@ -32,8 +32,8 @@ class EventsCfg:
         mode="reset",
         params={
             "pose_range": {
-                "x": (-(GARAGE_HALF_X - SPAWN_WALL_CLEARANCE), GARAGE_HALF_X - SPAWN_WALL_CLEARANCE),
-                "y": (-(GARAGE_HALF_Y - SPAWN_WALL_CLEARANCE), GARAGE_HALF_Y - SPAWN_WALL_CLEARANCE),
+                "x": (-(ROOM_HALF_X - SPAWN_WALL_CLEARANCE), ROOM_HALF_X - SPAWN_WALL_CLEARANCE),
+                "y": (-(ROOM_HALF_Y - SPAWN_WALL_CLEARANCE), ROOM_HALF_Y - SPAWN_WALL_CLEARANCE),
                 "yaw": (-3.14159, 3.14159),
             },
             "velocity_range": {

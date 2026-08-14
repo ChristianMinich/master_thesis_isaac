@@ -8,11 +8,13 @@ from core.scene import Scene
 from scenes.empty_scene import EmptyScene
 from scenes.garage_scene import GarageScene
 from scenes.room_scene import RoomScene
+from scenes.scanned_room_scene import ScannedRoomScene
 
 SCENE_REGISTRY: dict[str, type[Scene]] = {
     RoomScene.name: RoomScene,
     EmptyScene.name: EmptyScene,
     GarageScene.name: GarageScene,
+    ScannedRoomScene.name: ScannedRoomScene,
 }
 
 

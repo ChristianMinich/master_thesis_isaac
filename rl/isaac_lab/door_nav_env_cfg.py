@@ -39,11 +39,11 @@ class CurriculumCfg:
 
     stronger_collision_penalty = CurrTerm(
         func=base_mdp.modify_reward_weight,
-        params={"term_name": "collision_penalty", "weight": -60.0, "num_steps": 5_000_000},
+        params={"term_name": "collision_penalty", "weight": -250.0, "num_steps": 5_000_000},
     )
     stronger_fall_penalty = CurrTerm(
         func=base_mdp.modify_reward_weight,
-        params={"term_name": "fall_penalty", "weight": -60.0, "num_steps": 5_000_000},
+        params={"term_name": "fall_penalty", "weight": -180.0, "num_steps": 5_000_000},
     )
 
 

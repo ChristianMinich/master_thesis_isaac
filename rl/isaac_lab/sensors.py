@@ -1,7 +1,7 @@
 """Real LiDAR (MultiMeshRayCaster) and camera (TiledCamera) sensor configs.
 
-Replaces door_geometry.range_scan's analytic proxy with an actual ray-cast sensor against
-the cloned wall/door/prop meshes, and mounts the RGB+depth camera and LiDAR at the *exact*
+Ray-casts against the cloned wall/furniture/obstacle meshes for a real range scan, and
+mounts the RGB+depth camera and LiDAR at the *exact*
 same mount point/optics/annotators as the project's real onboard sensors
 (robots/go2/sensor_manager.py) -- so this task's "onboard" perception matches
 isaac_unitree_starter's and perception_dataset's everywhere the robot is actually used,
@@ -22,21 +22,21 @@ import isaaclab.sim as sim_utils
 from isaaclab.sensors import TiledCameraCfg
 from isaaclab.sensors.ray_caster import MultiMeshRayCasterCfg, patterns
 
-from rl.isaac_lab.props import PROP_LAYOUT
+from rl.isaac_lab.props import OBSTACLE_BOX_NAME, PROP_LAYOUT
 
 LIDAR_NUM_HORIZONTAL_RAYS = 16
 LIDAR_MAX_RANGE = 10.0
 # Same local mount as sensor_manager.py's LIDAR_LOCAL_POSITION.
 LIDAR_LOCAL_POSITION = (0.0, 0.0, 0.15)
 
-_PROP_NAME_ALTERNATION = "|".join(name for name, _, _ in PROP_LAYOUT)
+_PROP_NAME_ALTERNATION = "|".join([name for name, _, _ in PROP_LAYOUT] + [OBSTACLE_BOX_NAME])
 
 
 def build_lidar_cfg(prim_path: str = "{ENV_REGEX_NS}/Robot/base") -> MultiMeshRayCasterCfg:
-    """Horizontal 360-degree scan against this env's own walls/door/props.
+    """Horizontal 360-degree scan against this env's own walls/door/furniture/obstacle.
 
     All ray-cast targets use env-local regex patterns (via {ENV_REGEX_NS}) and
-    track_mesh_transforms=False since the garage geometry never moves after spawn --
+    track_mesh_transforms=False since the room geometry never moves after spawn --
     MultiMeshRayCaster (unlike the classic single-mesh RayCaster) resolves these
     per-environment rather than against one shared global mesh.
     """

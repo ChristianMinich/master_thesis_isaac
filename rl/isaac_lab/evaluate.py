@@ -3,6 +3,9 @@
 Reports: success rate, collision rate, fall rate, timeout rate, mean return, final
 position error, final yaw error, time-to-goal, path length, episode length.
 
+Also exports the policy to <checkpoint_dir>/exported/policy.{pt,onnx} (JIT + ONNX) every
+run, for deployment outside this training stack.
+
 Example:
     evaluate.py --checkpoint rl/isaac_lab/logs/go2_door_nav/2026-.../model_1000.pt \\
         --num_envs 64 --num_episodes 200 --headless
@@ -152,6 +155,11 @@ def main() -> None:
 
     runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
     runner.load(args_cli.checkpoint)
+
+    export_dir = os.path.join(os.path.dirname(args_cli.checkpoint), "exported")
+    runner.export_policy_to_jit(path=export_dir, filename="policy.pt")
+    runner.export_policy_to_onnx(path=export_dir, filename="policy.onnx")
+    print(f"[evaluate] exported policy (jit + onnx) to: {export_dir}")
     policy = runner.get_inference_policy(device=env.unwrapped.device)
 
     tracker = EpisodeTracker(args_cli.num_envs, env.unwrapped.device)

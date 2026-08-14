@@ -34,3 +34,6 @@ data/episodes/*
 
 # Generated synthetic vision datasets (images/labels) -- see isaac_unitree_starter/generate_dataset.py
 isaac_unitree_starter/datasets/
+
+# Large scanned environment assets (hundreds of MB - GitHub hard-rejects >100MB files)
+assets/environment/

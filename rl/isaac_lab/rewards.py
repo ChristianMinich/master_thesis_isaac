@@ -1,7 +1,19 @@
 """Reward terms for the door-approach-and-stand task.
 
-Weights (rl/isaac_lab/door_nav_env_cfg.py) are set so the final stand-off/orientation
-positioning reward dominates the distance-progress shaping term, per spec.
+Weight design:
+- `success_bonus` (positioned at the stand-off pose, facing the doorway, essentially
+  stopped) is the single largest-magnitude reward achievable at any step -- the
+  dominant term, well above the dense shaping terms and even above the collision
+  penalty's magnitude, so reaching and holding that pose is unambiguously the best
+  thing the policy can do. There's no literal "sit" posture available to reward: the
+  reused pretrained locomotion policy (see actions.py) only exposes a 3-DOF
+  [vx, vy, wz] velocity-command interface, not joint targets, so it has no sit gait to
+  command. `stability_near_target` (near-zero linear/angular velocity close to the
+  target) is the closest achievable proxy and is weighted accordingly.
+- `collision_penalty` is the single largest-magnitude *penalty* -- larger than any
+  plausible sum of positive per-step rewards, so a collision step's total reward is
+  always strongly negative regardless of how well-positioned the episode otherwise
+  was. Weighted above `fall_penalty` so collisions are punished more than falls.
 """
 
 from __future__ import annotations
@@ -90,18 +102,19 @@ def timeout_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 @configclass
 class RewardsCfg:
-    # -- dense shaping (small weight; see final_positioning for the dominant term) --
+    # -- dense shaping (small weight; see final_positioning/success_bonus for the dominant terms) --
     progress_to_target = RewTerm(func=progress_to_target, weight=1.0)
     orientation_towards_door = RewTerm(func=orientation_towards_door, weight=0.3)
 
-    # -- dominant final-positioning reward --
-    final_positioning = RewTerm(func=final_positioning, weight=8.0)
-    stability_near_target = RewTerm(func=stability_near_target, weight=0.5)
-    success_bonus = RewTerm(func=success_bonus, weight=50.0)
+    # -- dominant positioning reward: reaching + holding the stand-off pose ("sitting" proxy) --
+    final_positioning = RewTerm(func=final_positioning, weight=10.0)
+    stability_near_target = RewTerm(func=stability_near_target, weight=2.0)
+    success_bonus = RewTerm(func=success_bonus, weight=200.0)
 
-    # -- safety penalties --
-    collision_penalty = RewTerm(func=collision_penalty, weight=-30.0)
-    fall_penalty = RewTerm(func=fall_penalty, weight=-30.0)
+    # -- safety penalties: collision punished harder than a fall, both far above any --
+    # -- plausible positive-reward sum so either one makes the step reward go negative --
+    collision_penalty = RewTerm(func=collision_penalty, weight=-150.0)
+    fall_penalty = RewTerm(func=fall_penalty, weight=-100.0)
     timeout_penalty = RewTerm(func=timeout_penalty, weight=-5.0)
 
     # -- smoothness / effort --

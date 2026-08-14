@@ -27,6 +27,7 @@ parser.add_argument("--resume", type=str, default=None, help="Checkpoint (.pt) t
 parser.add_argument("--video", action="store_true", help="Record periodic training videos")
 parser.add_argument("--video_length", type=int, default=200)
 parser.add_argument("--video_interval", type=int, default=5000)
+parser.add_argument("--console_interval", type=int, default=10, help="Print the metrics summary every N iterations")
 AppLauncher.add_app_launcher_args(parser)
 args_cli, _ = parser.parse_known_args()
 
@@ -55,6 +56,54 @@ from rl.isaac_lab.agents.rsl_rl_ppo_cfg import (  # noqa: E402
     DoorNavVisionPPORunnerCfg,
 )
 from rl.isaac_lab.door_nav_env_cfg import DoorNavEnvCfg, DoorNavVisionEnvCfg  # noqa: E402
+
+
+def _mean_episode_extra(ep_extras: list[dict], key: str) -> float:
+    """Mean of a scalar extras["log"] key over the episode-completion events RSL-RL's Logger
+    collected since its last print (it clears `ep_extras` right after logging each
+    iteration -- see rsl_rl.utils.logger.Logger.log) -- same averaging Logger itself does
+    for the "Episode_Termination/*"/"Episode_Reward/*" keys it prints."""
+    import torch
+
+    values = []
+    for info in ep_extras:
+        if key not in info:
+            continue
+        v = info[key]
+        if not torch.is_tensor(v):
+            v = torch.tensor([v])
+        values.append(v.reshape(-1))
+    if not values:
+        return float("nan")
+    return torch.cat(values).float().mean().item()
+
+
+def _attach_console_metrics(runner: OnPolicyRunner, interval: int) -> None:
+    """Print a concise, single-line metrics summary every `interval` iterations, reading
+    the same per-iteration data RSL-RL's own (much noisier) console dump uses -- wraps
+    Logger.log so it runs with `ep_extras`/rewbuffer/lenbuffer still populated for this
+    iteration, right before Logger.log's own printing clears them for the next one."""
+    import statistics
+
+    original_log = runner.logger.log
+
+    def hooked_log(*, it: int, total_it: int, **kwargs) -> None:
+        if it % interval == 0 or it == total_it - 1:
+            logger = runner.logger
+            mean_reward = statistics.mean(logger.rewbuffer) if logger.rewbuffer else float("nan")
+            mean_length = statistics.mean(logger.lenbuffer) if logger.lenbuffer else float("nan")
+            success = _mean_episode_extra(logger.ep_extras, "Episode_Termination/success")
+            collision = _mean_episode_extra(logger.ep_extras, "Episode_Termination/collision")
+            fall = _mean_episode_extra(logger.ep_extras, "Episode_Termination/fall")
+            timeout = _mean_episode_extra(logger.ep_extras, "Episode_Termination/time_out")
+            print(
+                f"[metrics] iter={it:5d}/{total_it} "
+                f"return={mean_reward:8.2f} ep_len={mean_length:6.1f} "
+                f"success={success:.3f} collision={collision:.3f} fall={fall:.3f} timeout={timeout:.3f}"
+            )
+        original_log(it=it, total_it=total_it, **kwargs)
+
+    runner.logger.log = hooked_log
 
 
 def main() -> None:
@@ -109,6 +158,7 @@ def main() -> None:
     dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)
     dump_yaml(os.path.join(log_dir, "params", "agent.yaml"), agent_cfg)
 
+    _attach_console_metrics(runner, args_cli.console_interval)
     runner.learn(num_learning_iterations=agent_cfg.max_iterations, init_at_random_ep_len=True)
     env.close()
 
