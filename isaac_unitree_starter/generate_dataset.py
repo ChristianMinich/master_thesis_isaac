@@ -123,14 +123,57 @@ def _patch_replicator_np_writer() -> None:
     _rep_functional.write_np = _write_np_compat
 
 
-def main() -> None:
-    target = get_target(args.target)
-    # Resolve to absolute: Replicator's DiskBackend silently resolves a relative
-    # output_dir against its own default root (~/omni.replicator_out/) instead of
-    # the process cwd, which would desync it from this script's own os.path-based
-    # (cwd-relative) checks on raw_dir below.
+def _resolve_output_dirs(args: argparse.Namespace, target) -> tuple[str, str]:
+    """(out_dir, raw_dir). out_dir is resolved to absolute: Replicator's DiskBackend
+    silently resolves a relative output_dir against its own default root
+    (~/omni.replicator_out/) instead of the process cwd, which would desync it from this
+    script's own os.path-based (cwd-relative) checks on raw_dir."""
     out_dir = os.path.abspath(args.out_dir or os.path.join(DEFAULT_DATASETS_ROOT, target.registry.name))
     raw_dir = os.path.join(out_dir, "_replicator_raw")
+    return out_dir, raw_dir
+
+
+def _setup_capture(go2, raw_dir: str):
+    """Dataset camera + render product + attached Replicator BasicWriter (rgb + tight 2D
+    boxes). Returns (camera_prim_path, render_product, writer)."""
+    dataset_camera = create_dataset_camera(go2.controller.base_link_path)
+    camera_prim_path = dataset_camera.paths[0]
+    render_product = build_render_product(camera_prim_path, DEFAULT_RESOLUTION)
+
+    print(">>> [gendata] setting up Replicator SDG (BasicWriter: rgb + bounding_box_2d_tight)", flush=True)
+    _patch_replicator_np_writer()
+    rep.orchestrator.set_capture_on_play(False)
+    backend = rep.backends.get("DiskBackend")
+    backend.initialize(output_dir=raw_dir)
+    writer = rep.writers.get("BasicWriter")
+    writer.initialize(backend=backend, rgb=True, bounding_box_2d_tight=True)
+    writer.attach([render_product])
+    return camera_prim_path, render_product, writer
+
+
+def _wait_for_writes(raw_dir: str, num_frames: int, writer, render_product) -> list[str]:
+    """rep.orchestrator.wait_until_complete() gives up after a fixed number of app-update
+    attempts rather than actual elapsed time, so the disk backend's writer thread can still
+    have frames in flight (esp. bounding_box_2d_tight .npy writes) when it returns -- poll
+    for the remaining files instead of trusting it blindly. Returns the sorted list of
+    rgb_*.png filenames actually written."""
+    print(">>> [gendata] waiting for writes to finish", flush=True)
+    rep.orchestrator.wait_until_complete()
+    drain_deadline = time.monotonic() + 15.0
+    while time.monotonic() < drain_deadline:
+        written_so_far = sum(1 for f in os.listdir(raw_dir) if f.startswith("rgb_") and f.endswith(".png"))
+        if written_so_far >= num_frames:
+            break
+        simulation_app.update()
+        time.sleep(0.05)
+    writer.detach()
+    render_product.destroy()
+    return sorted(f for f in os.listdir(raw_dir) if f.startswith("rgb_") and f.endswith(".png"))
+
+
+def main() -> None:
+    target = get_target(args.target)
+    out_dir, raw_dir = _resolve_output_dirs(args, target)
 
     SimulationManager.set_backend(config.PHYSICS_BACKEND)
     SimulationManager.set_physics_sim_device(config.PHYSICS_DEVICE)
@@ -151,18 +194,7 @@ def main() -> None:
     if labeled == 0:
         carb.log_warn("gendata: 0 objects labeled -- dataset.yaml classes will have no annotated boxes")
 
-    dataset_camera = create_dataset_camera(go2.controller.base_link_path)
-    camera_prim_path = dataset_camera.paths[0]
-    render_product = build_render_product(camera_prim_path, DEFAULT_RESOLUTION)
-
-    print(">>> [gendata] setting up Replicator SDG (BasicWriter: rgb + bounding_box_2d_tight)", flush=True)
-    _patch_replicator_np_writer()
-    rep.orchestrator.set_capture_on_play(False)
-    backend = rep.backends.get("DiskBackend")
-    backend.initialize(output_dir=raw_dir)
-    writer = rep.writers.get("BasicWriter")
-    writer.initialize(backend=backend, rgb=True, bounding_box_2d_tight=True)
-    writer.attach([render_product])
+    camera_prim_path, render_product, writer = _setup_capture(go2, raw_dir)
 
     base_translations = randomizers.capture_base_translations(target.registry.prim_labels.keys())
     dome_light = randomizers.ensure_dome_light()
@@ -211,23 +243,7 @@ def main() -> None:
         if frame_idx % 10 == 0:
             print(f">>> [gendata] requested capture {frame_idx}/{args.num_frames}", flush=True)
 
-    print(">>> [gendata] waiting for writes to finish", flush=True)
-    rep.orchestrator.wait_until_complete()
-    # wait_until_complete() gives up after a fixed number of app-update attempts
-    # rather than actual elapsed time, so the disk backend's writer thread can
-    # still have frames in flight (esp. bounding_box_2d_tight .npy writes) when
-    # it returns -- poll for the remaining files instead of trusting it blindly.
-    _drain_deadline = time.monotonic() + 15.0
-    while time.monotonic() < _drain_deadline:
-        _written_so_far = sum(1 for f in os.listdir(raw_dir) if f.startswith("rgb_") and f.endswith(".png"))
-        if _written_so_far >= args.num_frames:
-            break
-        simulation_app.update()
-        time.sleep(0.05)
-    writer.detach()
-    render_product.destroy()
-
-    written = sorted(f for f in os.listdir(raw_dir) if f.startswith("rgb_") and f.endswith(".png"))
+    written = _wait_for_writes(raw_dir, args.num_frames, writer, render_product)
     print(f">>> [gendata] {len(written)}/{args.num_frames} requested captures actually written", flush=True)
     assert len(written) > 0, "expected at least one RGB frame to be written by the Replicator BasicWriter"
 

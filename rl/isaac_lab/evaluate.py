@@ -19,7 +19,6 @@ Example:
 from __future__ import annotations
 
 import argparse
-import collections
 import json
 import os
 
@@ -163,9 +162,7 @@ class EpisodeTracker:
         }
 
 
-def main() -> None:
-    torch.manual_seed(args_cli.seed)
-
+def _build_env_cfg(args_cli: argparse.Namespace):
     if args_cli.task == "obstacle_course":
         env_cfg = ObstacleCourseTeacherEnvCfg_PLAY() if args_cli.stage == "teacher" else ObstacleCourseEnvCfg_PLAY()
     else:
@@ -173,7 +170,10 @@ def main() -> None:
     env_cfg.scene.num_envs = args_cli.num_envs
     env_cfg.sim.device = args_cli.device
     env_cfg.seed = args_cli.seed
+    return env_cfg
 
+
+def _build_agent_cfg(args_cli: argparse.Namespace):
     if args_cli.task == "obstacle_course":
         agent_cfg = ObstacleCourseTeacherPPORunnerCfg() if args_cli.stage == "teacher" else ObstacleCourseDistillationRunnerCfg()
     elif args_cli.vision:
@@ -186,21 +186,33 @@ def main() -> None:
 
     import importlib.metadata as metadata
 
-    agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, metadata.version("rsl-rl-lib"))
+    return handle_deprecated_rsl_rl_cfg(agent_cfg, metadata.version("rsl-rl-lib"))
+
+
+def _wrap_with_video(env, args_cli: argparse.Namespace):
+    video_dir = os.path.join(os.path.dirname(args_cli.checkpoint), "videos", "eval")
+    env = gym.wrappers.RecordVideo(
+        env,
+        video_folder=video_dir,
+        step_trigger=lambda step: step == 0,
+        video_length=args_cli.video_length,
+        disable_logger=True,
+    )
+    print(f"[evaluate] recording video to: {video_dir}")
+    return env
+
+
+def main() -> None:
+    torch.manual_seed(args_cli.seed)
+
+    env_cfg = _build_env_cfg(args_cli)
+    agent_cfg = _build_agent_cfg(args_cli)
 
     env = ManagerBasedRLEnv(cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
     dt = env_cfg.sim.dt * env_cfg.decimation
 
     if args_cli.video:
-        video_dir = os.path.join(os.path.dirname(args_cli.checkpoint), "videos", "eval")
-        env = gym.wrappers.RecordVideo(
-            env,
-            video_folder=video_dir,
-            step_trigger=lambda step: step == 0,
-            video_length=args_cli.video_length,
-            disable_logger=True,
-        )
-        print(f"[evaluate] recording video to: {video_dir}")
+        env = _wrap_with_video(env, args_cli)
 
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 

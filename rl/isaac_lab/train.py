@@ -184,7 +184,7 @@ def _attach_console_metrics(runner: OnPolicyRunner, interval: int) -> None:
     runner.logger.log = hooked_log
 
 
-def main() -> None:
+def _build_env_cfg(args_cli: argparse.Namespace):
     if args_cli.task == "obstacle_course":
         env_cfg = ObstacleCourseTeacherEnvCfg() if args_cli.stage == "teacher" else ObstacleCourseEnvCfg()
     else:
@@ -193,7 +193,10 @@ def main() -> None:
         env_cfg.scene.num_envs = args_cli.num_envs
     env_cfg.sim.device = args_cli.device
     env_cfg.seed = args_cli.seed
+    return env_cfg
 
+
+def _build_agent_cfg(args_cli: argparse.Namespace):
     if args_cli.task == "obstacle_course":
         agent_cfg = ObstacleCourseTeacherPPORunnerCfg() if args_cli.stage == "teacher" else ObstacleCourseDistillationRunnerCfg()
     elif args_cli.vision:
@@ -209,44 +212,64 @@ def main() -> None:
 
     import importlib.metadata as metadata
 
-    agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, metadata.version("rsl-rl-lib"))
+    return handle_deprecated_rsl_rl_cfg(agent_cfg, metadata.version("rsl-rl-lib"))
 
+
+def _make_log_dir(agent_cfg, args_cli: argparse.Namespace) -> str:
     log_root = os.path.abspath(os.path.join("rl", "isaac_lab", "logs", agent_cfg.experiment_name))
     log_dir_name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     if args_cli.run_name:
         log_dir_name += f"_{args_cli.run_name}"
     log_dir = os.path.join(log_root, log_dir_name)
     print(f"[train] logging to: {log_dir}")
+    return log_dir
+
+
+def _wrap_with_live_viz(env, args_cli: argparse.Namespace):
+    """Mutates `env.step` in place to also feed a live Kit-UI viewer window; returns the
+    same env object (unlike `_wrap_with_video`, this isn't a gym Wrapper)."""
+    from rl.isaac_lab.train_live_viewer import TrainingLiveViewer
+
+    viewer = TrainingLiveViewer(env_index=0)
+    original_step = env.step
+    step_count = 0
+
+    def viz_step(action):
+        nonlocal step_count
+        obs, reward, terminated, truncated, extras = original_step(action)
+        step_count += 1
+        if step_count % args_cli.live_viz_interval == 0:
+            viewer.update(obs, action, info_text=f"env.step() #{step_count}  reward[0]={reward[0].item():+.2f}")
+        return obs, reward, terminated, truncated, extras
+
+    env.step = viz_step
+    print("[train] --live_viz: showing env 0's RGB/depth/LiDAR/action in a Kit UI window", flush=True)
+    return env
+
+
+def _wrap_with_video(env, args_cli: argparse.Namespace, log_dir: str):
+    video_kwargs = {
+        "video_folder": os.path.join(log_dir, "videos", "train"),
+        "step_trigger": lambda step: step % args_cli.video_interval == 0,
+        "video_length": args_cli.video_length,
+        "disable_logger": True,
+    }
+    print_dict(video_kwargs, nesting=2)
+    return gym.wrappers.RecordVideo(env, **video_kwargs)
+
+
+def main() -> None:
+    env_cfg = _build_env_cfg(args_cli)
+    agent_cfg = _build_agent_cfg(args_cli)
+    log_dir = _make_log_dir(agent_cfg, args_cli)
 
     env = ManagerBasedRLEnv(cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
 
     if args_cli.live_viz:
-        from rl.isaac_lab.train_live_viewer import TrainingLiveViewer
-
-        viewer = TrainingLiveViewer(env_index=0)
-        original_step = env.step
-        step_count = 0
-
-        def viz_step(action):
-            nonlocal step_count
-            obs, reward, terminated, truncated, extras = original_step(action)
-            step_count += 1
-            if step_count % args_cli.live_viz_interval == 0:
-                viewer.update(obs, action, info_text=f"env.step() #{step_count}  reward[0]={reward[0].item():+.2f}")
-            return obs, reward, terminated, truncated, extras
-
-        env.step = viz_step
-        print("[train] --live_viz: showing env 0's RGB/depth/LiDAR/action in a Kit UI window", flush=True)
+        env = _wrap_with_live_viz(env, args_cli)
 
     if args_cli.video:
-        video_kwargs = {
-            "video_folder": os.path.join(log_dir, "videos", "train"),
-            "step_trigger": lambda step: step % args_cli.video_interval == 0,
-            "video_length": args_cli.video_length,
-            "disable_logger": True,
-        }
-        print_dict(video_kwargs, nesting=2)
-        env = gym.wrappers.RecordVideo(env, **video_kwargs)
+        env = _wrap_with_video(env, args_cli, log_dir)
 
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 

@@ -114,6 +114,36 @@ class RolloutBuffer:
             )
 
 
+def clipped_surrogate_loss(
+    log_probs: torch.Tensor,
+    old_log_probs: torch.Tensor,
+    advantages: torch.Tensor,
+    values: torch.Tensor,
+    old_values: torch.Tensor,
+    returns: torch.Tensor,
+    entropy: torch.Tensor,
+    cfg: PPOConfig,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Clipped-surrogate policy loss + (optionally clipped) value loss + combined loss.
+
+    Shared by PPO.update's mini-batch loop and RecurrentPPO.update's whole-sequence loop --
+    same PPO math either way, only how the batch is sliced differs (mini-batched vs. a whole
+    recurrent rollout, see ppo_recurrent.py's module docstring for why)."""
+    ratio = torch.exp(log_probs - old_log_probs)
+    surr1 = ratio * advantages
+    surr2 = torch.clamp(ratio, 1.0 - cfg.clip_param, 1.0 + cfg.clip_param) * advantages
+    policy_loss = -torch.min(surr1, surr2).mean()
+
+    if cfg.use_clipped_value_loss:
+        value_clipped = old_values + (values - old_values).clamp(-cfg.clip_param, cfg.clip_param)
+        value_loss = torch.max((values - returns).pow(2), (value_clipped - returns).pow(2)).mean()
+    else:
+        value_loss = (values - returns).pow(2).mean()
+
+    loss = policy_loss + cfg.value_loss_coef * value_loss - cfg.entropy_coef * entropy.mean()
+    return loss, policy_loss, value_loss
+
+
 class PPO:
     """Feedforward-policy PPO. See RecurrentPPO for the GRU variant."""
 
@@ -150,18 +180,9 @@ class PPO:
                             group["lr"] = self.learning_rate
                         stats["kl"] += kl.item()
 
-                ratio = torch.exp(log_probs - old_log_probs)
-                surr1 = ratio * advantages
-                surr2 = torch.clamp(ratio, 1.0 - cfg.clip_param, 1.0 + cfg.clip_param) * advantages
-                policy_loss = -torch.min(surr1, surr2).mean()
-
-                if cfg.use_clipped_value_loss:
-                    value_clipped = old_values + (values - old_values).clamp(-cfg.clip_param, cfg.clip_param)
-                    value_loss = torch.max((values - returns).pow(2), (value_clipped - returns).pow(2)).mean()
-                else:
-                    value_loss = (values - returns).pow(2).mean()
-
-                loss = policy_loss + cfg.value_loss_coef * value_loss - cfg.entropy_coef * entropy.mean()
+                loss, policy_loss, value_loss = clipped_surrogate_loss(
+                    log_probs, old_log_probs, advantages, values, old_values, returns, entropy, cfg
+                )
 
                 self.optimizer.zero_grad()
                 loss.backward()

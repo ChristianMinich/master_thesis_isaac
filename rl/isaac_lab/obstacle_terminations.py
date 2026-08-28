@@ -16,10 +16,9 @@ from isaaclab.utils.configclass import configclass
 from rl.isaac_lab.obstacle_geometry import target_pose_w
 from rl.isaac_lab.robot_state import robot_xy_yaw
 from rl.isaac_lab.terminations import (
-    ANG_VEL_TOLERANCE,
-    LIN_VEL_TOLERANCE,
-    POS_TOLERANCE,
-    YAW_TOLERANCE,
+    _is_success_from,
+    _pos_error_from,
+    _yaw_error_from,
     is_collision,
     is_fall,
 )
@@ -28,31 +27,21 @@ from rl.isaac_lab.terminations import (
 def is_success(env: ManagerBasedRLEnv) -> torch.Tensor:
     pos_w, _, yaw = robot_xy_yaw(env)
     target_xy, target_yaw = target_pose_w(env.scene.env_origins)
-    pos_error = torch.linalg.norm(target_xy - pos_w, dim=-1)
-    yaw_error = torch.atan2(torch.sin(yaw - target_yaw), torch.cos(yaw - target_yaw)).abs()
-
-    robot = env.scene["robot"]
-    lin_speed = torch.linalg.norm(robot.data.root_lin_vel_b.torch[:, :2], dim=-1)
-    ang_speed = robot.data.root_ang_vel_b.torch[:, 2].abs()
-
-    return (
-        (pos_error < POS_TOLERANCE)
-        & (yaw_error < YAW_TOLERANCE)
-        & (lin_speed < LIN_VEL_TOLERANCE)
-        & (ang_speed < ANG_VEL_TOLERANCE)
+    return _is_success_from(
+        _pos_error_from(pos_w, target_xy), _yaw_error_from(yaw, target_yaw), env.scene["robot"]
     )
 
 
 def pos_error(env: ManagerBasedRLEnv) -> torch.Tensor:
     pos_w, _, _ = robot_xy_yaw(env)
     target_xy, _ = target_pose_w(env.scene.env_origins)
-    return torch.linalg.norm(target_xy - pos_w, dim=-1)
+    return _pos_error_from(pos_w, target_xy)
 
 
 def yaw_error(env: ManagerBasedRLEnv) -> torch.Tensor:
     _, _, yaw = robot_xy_yaw(env)
     _, target_yaw = target_pose_w(env.scene.env_origins)
-    return torch.atan2(torch.sin(yaw - target_yaw), torch.cos(yaw - target_yaw)).abs()
+    return _yaw_error_from(yaw, target_yaw)
 
 
 @configclass

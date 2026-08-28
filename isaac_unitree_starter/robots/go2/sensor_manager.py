@@ -84,26 +84,35 @@ class SensorManager:
 
     def __init__(self, base_link_path: str = DEFAULT_BASE_LINK_PATH) -> None:
         self._base_link_path = base_link_path
+        self.camera, self.camera_sensor = self._build_camera(base_link_path)
+        self.lidar, self.lidar_sensor = self._build_lidar(base_link_path)
+        self.imu_sensor = self._build_imu(base_link_path)
+        self.foot_contact_sensors = self._build_foot_contact_sensors(base_link_path)
 
-        self.camera = RtxCamera(
+    @staticmethod
+    def _build_camera(base_link_path: str) -> tuple[RtxCamera, CameraSensor]:
+        camera = RtxCamera(
             f"{base_link_path}/{CAMERA_SUBPATH}",
             tick_rate=30.0,
             translations=np.array(CAMERA_LOCAL_POSITION),
             orientations=np.array(CAMERA_LOCAL_ORIENTATION_WXYZ),
         )
-        self.camera.camera.set_apertures(
+        camera.camera.set_apertures(
             horizontal_apertures=[CAMERA_HORIZONTAL_APERTURE],
             vertical_apertures=[CAMERA_VERTICAL_APERTURE],
         )
-        self.camera.camera.set_focal_lengths(CAMERA_FOCAL_LENGTH)
-        self.camera.camera.set_clipping_ranges(*CAMERA_CLIPPING_RANGE)
-        self.camera_sensor = CameraSensor(
-            self.camera,
+        camera.camera.set_focal_lengths(CAMERA_FOCAL_LENGTH)
+        camera.camera.set_clipping_ranges(*CAMERA_CLIPPING_RANGE)
+        camera_sensor = CameraSensor(
+            camera,
             resolution=(CAMERA_HEIGHT, CAMERA_WIDTH),
             annotators=["rgb", "distance_to_image_plane"],
         )
+        return camera, camera_sensor
 
-        self.lidar = Lidar.create(
+    @staticmethod
+    def _build_lidar(base_link_path: str) -> tuple[Lidar, LidarSensor]:
+        lidar = Lidar.create(
             f"{base_link_path}/{LIDAR_SUBPATH}",
             config=LIDAR_CONFIG_NAME,
             translations=np.array(LIDAR_LOCAL_POSITION),
@@ -113,25 +122,30 @@ class SensorManager:
         # including our own RGB camera sensor, not just the main viewport. Live LiDAR
         # visualization instead goes through live_viewer.py, which rasterizes points
         # into their own separate 2D window with no connection to any 3D camera.
-        self.lidar_sensor = LidarSensor(self.lidar, annotators=["generic-model-output"])
+        lidar_sensor = LidarSensor(lidar, annotators=["generic-model-output"])
+        return lidar, lidar_sensor
 
-        self.imu_sensor = IMUSensor(
+    @staticmethod
+    def _build_imu(base_link_path: str) -> IMUSensor:
+        return IMUSensor(
             IMU.create(
                 f"{base_link_path}/{IMU_SUBPATH}",
                 translations=np.array([list(IMU_LOCAL_POSITION)]),
             )
         )
 
+    @staticmethod
+    def _build_foot_contact_sensors(base_link_path: str) -> dict[str, ContactSensor]:
         # NOTE: with PHYSICS_DEVICE="cuda" (the official Go2 example's setting, kept here to
         # match it exactly), PhysX's direct-GPU pipeline does not populate legacy contact-report
         # callbacks, so these sensors are wired correctly but will read force=0/in_contact=False
         # on every step. Confirmed by a side-by-side run with physics on CPU, where the same
         # sensors report real per-foot forces (~30-50N, matching the robot's weight). Kept anyway
         # so the recorded data has the field (honestly zero) rather than omitting it.
-        self.foot_contact_sensors: dict[str, ContactSensor] = {}
+        sensors: dict[str, ContactSensor] = {}
         for foot_name, relative_path in FOOT_LINK_RELATIVE_PATHS.items():
             sensor_path = f"{base_link_path}/{relative_path}/{foot_name}_contact_sensor"
-            self.foot_contact_sensors[foot_name] = ContactSensor(
+            sensors[foot_name] = ContactSensor(
                 Contact.create(
                     sensor_path,
                     min_threshold=FOOT_CONTACT_MIN_THRESHOLD,
@@ -140,6 +154,7 @@ class SensorManager:
                     translations=np.array([list(FOOT_LOCAL_OFFSET)]),
                 )
             )
+        return sensors
 
     def read_camera(self) -> dict:
         """Return {'rgb': HxWx4 uint8 array or None, 'depth': HxW float32 array or None}."""

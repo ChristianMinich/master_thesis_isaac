@@ -140,16 +140,9 @@ class DataLogger:
             ]
         return names
 
-    def log_step(self, *, step: int, sim_time: float, physics_step: int, go2, sensors, command, action) -> None:
-        """Record one frame of sensor + robot telemetry. No-op if not currently recording."""
-        if not self.is_recording:
-            return
-
-        camera_reading = sensors.read_camera()
-        lidar_reading = sensors.read_lidar()
-        imu_reading = sensors.read_imu()
-        contact_readings = sensors.read_foot_contacts()
-
+    def _save_sensor_artifacts(self, camera_reading: dict, lidar_reading: dict) -> tuple[str, str, str]:
+        """Persist this step's camera/LiDAR readings to disk. Returns the (rgb, depth,
+        lidar) filenames written (empty string for any sensor with nothing to save)."""
         rgb_file = depth_file = lidar_file = ""
         if camera_reading["rgb"] is not None:
             rgb_file = f"rgb_{self._step_in_session:06d}.png"
@@ -166,7 +159,10 @@ class DataLogger:
                 range=lidar_reading["range"],
                 intensity=lidar_reading["intensity"],
             )
+        return rgb_file, depth_file, lidar_file
 
+    def _robot_state_row(self, go2, command, action) -> dict:
+        """Command/action + base pose/velocity/joint-state CSV fields, read from go2.policy.robot."""
         base_pos_wp, base_quat_wp = go2.policy.robot.get_world_poses()
         base_linvel_wp, base_angvel_wp = go2.policy.robot.get_velocities()
         joint_pos = go2.policy.robot.get_dof_positions().numpy()[0]
@@ -182,12 +178,6 @@ class DataLogger:
         action_np = action.detach().cpu().numpy() if action is not None else np.zeros(12)
 
         row = {
-            "step": step,
-            "sim_time": sim_time,
-            "physics_step": physics_step,
-            "rgb_file": rgb_file,
-            "depth_file": depth_file,
-            "lidar_file": lidar_file,
             "cmd_vx": float(command_np[0]),
             "cmd_vy": float(command_np[1]),
             "cmd_wz": float(command_np[2]),
@@ -212,23 +202,26 @@ class DataLogger:
             row[f"joint_vel_{name}"] = float(joint_vel[i])
             row[f"joint_effort_{name}"] = float(joint_effort[i])
 
+        return row
+
+    def _sensor_state_row(self, imu_reading: dict, contact_readings: dict) -> dict:
         lin_acc = imu_reading["linear_acceleration"]
         ang_vel = imu_reading["angular_velocity"]
         imu_quat = imu_reading["orientation"]
-        row.update(
-            {
-                "imu_linacc_x": float(lin_acc[0]), "imu_linacc_y": float(lin_acc[1]), "imu_linacc_z": float(lin_acc[2]),
-                "imu_angvel_x": float(ang_vel[0]), "imu_angvel_y": float(ang_vel[1]), "imu_angvel_z": float(ang_vel[2]),
-                "imu_quat_w": float(imu_quat[0]), "imu_quat_x": float(imu_quat[1]),
-                "imu_quat_y": float(imu_quat[2]), "imu_quat_z": float(imu_quat[3]),
-            }
-        )
-
+        row = {
+            "imu_linacc_x": float(lin_acc[0]), "imu_linacc_y": float(lin_acc[1]), "imu_linacc_z": float(lin_acc[2]),
+            "imu_angvel_x": float(ang_vel[0]), "imu_angvel_y": float(ang_vel[1]), "imu_angvel_z": float(ang_vel[2]),
+            "imu_quat_w": float(imu_quat[0]), "imu_quat_x": float(imu_quat[1]),
+            "imu_quat_y": float(imu_quat[2]), "imu_quat_z": float(imu_quat[3]),
+        }
         for foot, reading in contact_readings.items():
             row[f"foot_{foot}_in_contact"] = bool(reading["in_contact"])
             row[f"foot_{foot}_force"] = float(reading["force"])
+        return row
 
+    def _transform_row(self) -> dict:
         stage = omni.usd.get_context().get_stage()
+        row = {}
         for sensor_name, prim_path in self._transform_prim_paths.items():
             tf_pos, tf_quat = _world_transform(stage, prim_path)
             row[f"{sensor_name}_tf_pos_x"] = tf_pos[0]
@@ -238,6 +231,31 @@ class DataLogger:
             row[f"{sensor_name}_tf_quat_x"] = tf_quat[1]
             row[f"{sensor_name}_tf_quat_y"] = tf_quat[2]
             row[f"{sensor_name}_tf_quat_z"] = tf_quat[3]
+        return row
+
+    def log_step(self, *, step: int, sim_time: float, physics_step: int, go2, sensors, command, action) -> None:
+        """Record one frame of sensor + robot telemetry. No-op if not currently recording."""
+        if not self.is_recording:
+            return
+
+        camera_reading = sensors.read_camera()
+        lidar_reading = sensors.read_lidar()
+        imu_reading = sensors.read_imu()
+        contact_readings = sensors.read_foot_contacts()
+
+        rgb_file, depth_file, lidar_file = self._save_sensor_artifacts(camera_reading, lidar_reading)
+
+        row = {
+            "step": step,
+            "sim_time": sim_time,
+            "physics_step": physics_step,
+            "rgb_file": rgb_file,
+            "depth_file": depth_file,
+            "lidar_file": lidar_file,
+        }
+        row.update(self._robot_state_row(go2, command, action))
+        row.update(self._sensor_state_row(imu_reading, contact_readings))
+        row.update(self._transform_row())
 
         self._csv_writer.writerow(row)
         self._csv_file.flush()

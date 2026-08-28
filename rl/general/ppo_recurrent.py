@@ -12,7 +12,7 @@ import torch
 import torch.nn as nn
 
 from rl.general.actor_critic import RecurrentActorCritic
-from rl.general.ppo import PPOConfig, RolloutBuffer
+from rl.general.ppo import PPOConfig, RolloutBuffer, clipped_surrogate_loss
 
 
 class RecurrentPPO:
@@ -49,18 +49,9 @@ class RecurrentPPO:
                 actor_obs, critic_obs, actions, actor_hidden0, critic_hidden0, reset_mask
             )
 
-            ratio = torch.exp(log_probs - old_log_probs)
-            surr1 = ratio * advantages
-            surr2 = torch.clamp(ratio, 1.0 - cfg.clip_param, 1.0 + cfg.clip_param) * advantages
-            policy_loss = -torch.min(surr1, surr2).mean()
-
-            if cfg.use_clipped_value_loss:
-                value_clipped = old_values + (values - old_values).clamp(-cfg.clip_param, cfg.clip_param)
-                value_loss = torch.max((values - returns).pow(2), (value_clipped - returns).pow(2)).mean()
-            else:
-                value_loss = (values - returns).pow(2).mean()
-
-            loss = policy_loss + cfg.value_loss_coef * value_loss - cfg.entropy_coef * entropy.mean()
+            loss, policy_loss, value_loss = clipped_surrogate_loss(
+                log_probs, old_log_probs, advantages, values, old_values, returns, entropy, cfg
+            )
 
             self.optimizer.zero_grad()
             loss.backward()

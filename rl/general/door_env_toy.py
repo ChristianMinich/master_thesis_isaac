@@ -19,7 +19,7 @@ realism lives in rl/isaac_lab/ via the actual Go2FlatTerrainPolicy.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import torch
 

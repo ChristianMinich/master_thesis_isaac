@@ -64,6 +64,34 @@ from scenes.registry import get_scene
 torch = import_module("torch")
 
 
+def _resolve_spawn(args: argparse.Namespace) -> tuple[object | None, object | None]:
+    """Returns (spawn_position, bounds_half_extent). If a --scene-file was already loaded
+    at SimulationApp startup, spawn_position is None (Go2Robot uses its own default) and
+    bounds_half_extent is None (saved scenes don't carry either)."""
+    if args.scene_file:
+        print(f">>> [go2] saved scene loaded at startup: {args.scene_file}", flush=True)
+        return None, None
+
+    print(">>> [go2] creating physics scene", flush=True)
+    define_prim("/World/PhysicsScene", "PhysicsScene")
+
+    print(f">>> [go2] building scene: {args.scene!r}", flush=True)
+    scene = get_scene(args.scene)
+    scene_info = scene.build()
+    return scene_info.default_spawn_position, scene_info.bounds_half_extent
+
+
+def _build_viewer(args: argparse.Namespace) -> LiveViewer | None:
+    if not args.show_sensors:
+        return None
+    if args.headless:
+        carb.log_warn("--show-sensors has no effect with --headless (no display to draw to); ignoring.")
+        return None
+    viewer = LiveViewer()
+    print(">>> [go2] live sensor viewer window opened", flush=True)
+    return viewer
+
+
 def main() -> None:
     print(">>> [go2] configuring SimulationManager", flush=True)
     SimulationManager.set_backend(config.PHYSICS_BACKEND)
@@ -71,31 +99,13 @@ def main() -> None:
     SimulationManager.set_physics_dt(config.PHYSICS_DT)
     RenderingManager.set_dt(config.RENDERING_DT)
 
-    bounds_half_extent = None
-    if args.scene_file:
-        print(f">>> [go2] saved scene loaded at startup: {args.scene_file}", flush=True)
-        spawn_position = None  # saved scenes don't carry robot spawn info; Go2Robot uses its own default
-    else:
-        print(">>> [go2] creating physics scene", flush=True)
-        define_prim("/World/PhysicsScene", "PhysicsScene")
-
-        print(f">>> [go2] building scene: {args.scene!r}", flush=True)
-        scene = get_scene(args.scene)
-        scene_info = scene.build()
-        spawn_position = scene_info.default_spawn_position
-        bounds_half_extent = scene_info.bounds_half_extent
+    spawn_position, bounds_half_extent = _resolve_spawn(args)
 
     print(">>> [go2] spawning Go2Robot (policy + sensors + logger)", flush=True)
     go2 = Go2Robot(position=spawn_position)
     print(">>> [go2] Go2Robot spawned", flush=True)
 
-    viewer = None
-    if args.show_sensors:
-        if args.headless:
-            carb.log_warn("--show-sensors has no effect with --headless (no display to draw to); ignoring.")
-        else:
-            viewer = LiveViewer()
-            print(">>> [go2] live sensor viewer window opened", flush=True)
+    viewer = _build_viewer(args)
 
     omni.usd.get_context().get_selection().clear_selected_prim_paths()
 
