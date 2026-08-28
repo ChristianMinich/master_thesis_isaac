@@ -149,3 +149,29 @@ class VisionObsCfg(ObsGroup):
         # keyed by term name, which RSL-RL's CNNModel doesn't unwrap (it expects
         # obs["vision"] to already be the raw image tensor).
         self.concatenate_terms = True
+
+
+def depth_image_chw(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Depth-only camera image as one (N, 1, H, W) tensor, channel-first (see
+    rgbd_image_chw for why). Depth-only rather than RGB+depth: RGB carries a much larger
+    sim-to-real domain gap (lighting/texture) than depth, and the vision-based
+    legged-locomotion literature consistently perceives terrain/obstacles via depth (or a
+    depth-derived elevation/height-scan representation), not raw RGB, feeding the
+    low-level joint-control policy -- see obstacle_observations.py's docstring for the
+    sources this was checked against."""
+    depth = base_mdp.image(env, sensor_cfg=SceneEntityCfg("camera"), data_type=DEPTH_DATA_TYPE)
+    if depth.dim() == 3:
+        depth = depth.unsqueeze(-1)
+    return depth.permute(0, 3, 1, 2)
+
+
+@configclass
+class DepthObsCfg(ObsGroup):
+    """Opt-in depth-only camera group -- see depth_image_chw for why depth rather than
+    RGB+depth. Same unconcatenated/concatenate_terms=True reasoning as VisionObsCfg."""
+
+    depth = ObsTerm(func=depth_image_chw)
+
+    def __post_init__(self):
+        self.enable_corruption = False
+        self.concatenate_terms = True

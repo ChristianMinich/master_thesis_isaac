@@ -10,6 +10,10 @@ Example:
     evaluate.py --checkpoint rl/isaac_lab/logs/go2_door_nav/2026-.../model_1000.pt \\
         --num_envs 64 --num_episodes 200 --headless
     evaluate.py --checkpoint ... --video --headless   # save an mp4 of the deterministic rollout
+    evaluate.py --task obstacle_course --stage distill \\
+        --checkpoint rl/isaac_lab/logs/go2_obstacle_course_distill/.../model_1500.pt --headless
+    evaluate.py --task obstacle_course --stage teacher \\
+        --checkpoint rl/isaac_lab/logs/go2_obstacle_course_teacher/.../model_1500.pt --headless
 """
 
 from __future__ import annotations
@@ -22,6 +26,20 @@ import os
 from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser(description="Evaluate a trained Go2 door-navigation policy")
+parser.add_argument(
+    "--task",
+    choices=["door_nav", "obstacle_course"],
+    default="door_nav",
+    help="Must match how the checkpoint was trained (see train.py --task)",
+)
+parser.add_argument(
+    "--stage",
+    choices=["teacher", "distill"],
+    default="distill",
+    help="--task obstacle_course only: 'distill' evaluates the deployable depth+LiDAR+proprioception "
+    "student (the default -- what you'd actually deploy); 'teacher' evaluates the privileged, "
+    "no-camera stage-1 policy (diagnostic only, never deployed).",
+)
 parser.add_argument("--checkpoint", type=str, required=True, help="Path to the RSL-RL model_*.pt checkpoint")
 parser.add_argument("--num_envs", type=int, default=64)
 parser.add_argument("--num_episodes", type=int, default=200, help="Stop once this many episodes have finished")
@@ -34,8 +52,24 @@ parser.add_argument("--out", type=str, default=None, help="Optional path to dump
 AppLauncher.add_app_launcher_args(parser)
 args_cli, _ = parser.parse_known_args()
 
-if args_cli.video or args_cli.vision:
-    args_cli.enable_cameras = True
+if args_cli.vision and args_cli.task != "door_nav":
+    raise ValueError("--vision is only implemented for --task door_nav")
+if args_cli.recurrent and args_cli.task == "obstacle_course":
+    raise ValueError("--recurrent is not available for --task obstacle_course (its actor is CNN-based)")
+
+if args_cli.video or args_cli.vision or (args_cli.task == "obstacle_course" and args_cli.stage == "distill"):
+    args_cli.enable_cameras = True  # stage 1 (teacher) has no camera at all; only the distilled student needs it
+
+if args_cli.enable_cameras and args_cli.experience:
+    # See train.py's identical block: an explicit --experience (this project's launch recipe
+    # always passes one) bypasses AppLauncher's own auto-selection of the camera-capable
+    # "*.rendering.kit" experience file, so cameras silently don't render even with
+    # --enable_cameras. Swap to the matching rendering variant automatically.
+    _swap = {"isaaclab.python.headless.kit": "isaaclab.python.headless.rendering.kit", "isaaclab.python.kit": "isaaclab.python.rendering.kit"}
+    _dir, _, _base = args_cli.experience.rpartition("/")
+    if _base in _swap:
+        print(f"[evaluate] cameras enabled: switching --experience {_base} -> {_swap[_base]}")
+        args_cli.experience = f"{_dir}/{_swap[_base]}" if _dir else _swap[_base]
 
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
@@ -43,7 +77,7 @@ simulation_app = app_launcher.app
 # -- everything below needs the simulation app already running --
 import torch  # noqa: E402
 import gymnasium as gym  # noqa: E402
-from rsl_rl.runners import OnPolicyRunner  # noqa: E402
+from rsl_rl.runners import DistillationRunner, OnPolicyRunner  # noqa: E402
 
 from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
 
@@ -53,11 +87,23 @@ from rl.isaac_lab.agents.rsl_rl_ppo_cfg import (  # noqa: E402
     DoorNavPPORunnerCfg,
     DoorNavRecurrentPPORunnerCfg,
     DoorNavVisionPPORunnerCfg,
+    ObstacleCourseDistillationRunnerCfg,
+    ObstacleCourseTeacherPPORunnerCfg,
 )
 from rl.isaac_lab.door_nav_env_cfg import DoorNavEnvCfg_PLAY, DoorNavVisionEnvCfg_PLAY  # noqa: E402
-from rl.isaac_lab.terminations import is_collision, is_fall, is_success  # noqa: E402
-from rl.isaac_lab.terminations import pos_error as pos_error_fn  # noqa: E402
-from rl.isaac_lab.terminations import yaw_error as yaw_error_fn  # noqa: E402
+from rl.isaac_lab.obstacle_course_env_cfg import (  # noqa: E402
+    ObstacleCourseEnvCfg_PLAY,
+    ObstacleCourseTeacherEnvCfg_PLAY,
+)
+
+if args_cli.task == "obstacle_course":
+    from rl.isaac_lab.obstacle_terminations import is_collision, is_fall, is_success  # noqa: E402
+    from rl.isaac_lab.obstacle_terminations import pos_error as pos_error_fn  # noqa: E402
+    from rl.isaac_lab.obstacle_terminations import yaw_error as yaw_error_fn  # noqa: E402
+else:
+    from rl.isaac_lab.terminations import is_collision, is_fall, is_success  # noqa: E402
+    from rl.isaac_lab.terminations import pos_error as pos_error_fn  # noqa: E402
+    from rl.isaac_lab.terminations import yaw_error as yaw_error_fn  # noqa: E402
 
 
 class EpisodeTracker:
@@ -120,12 +166,17 @@ class EpisodeTracker:
 def main() -> None:
     torch.manual_seed(args_cli.seed)
 
-    env_cfg = DoorNavVisionEnvCfg_PLAY() if args_cli.vision else DoorNavEnvCfg_PLAY()
+    if args_cli.task == "obstacle_course":
+        env_cfg = ObstacleCourseTeacherEnvCfg_PLAY() if args_cli.stage == "teacher" else ObstacleCourseEnvCfg_PLAY()
+    else:
+        env_cfg = DoorNavVisionEnvCfg_PLAY() if args_cli.vision else DoorNavEnvCfg_PLAY()
     env_cfg.scene.num_envs = args_cli.num_envs
     env_cfg.sim.device = args_cli.device
     env_cfg.seed = args_cli.seed
 
-    if args_cli.vision:
+    if args_cli.task == "obstacle_course":
+        agent_cfg = ObstacleCourseTeacherPPORunnerCfg() if args_cli.stage == "teacher" else ObstacleCourseDistillationRunnerCfg()
+    elif args_cli.vision:
         agent_cfg = DoorNavVisionPPORunnerCfg()
     elif args_cli.recurrent:
         agent_cfg = DoorNavRecurrentPPORunnerCfg()
@@ -153,7 +204,9 @@ def main() -> None:
 
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
 
-    runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
+    is_distill = args_cli.task == "obstacle_course" and args_cli.stage == "distill"
+    runner_cls = DistillationRunner if is_distill else OnPolicyRunner
+    runner = runner_cls(env, agent_cfg.to_dict(), log_dir=None, device=agent_cfg.device)
     runner.load(args_cli.checkpoint)
 
     export_dir = os.path.join(os.path.dirname(args_cli.checkpoint), "exported")

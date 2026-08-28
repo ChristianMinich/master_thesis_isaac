@@ -31,9 +31,21 @@ LIDAR_LOCAL_POSITION = (0.0, 0.0, 0.15)
 
 _PROP_NAME_ALTERNATION = "|".join([name for name, _, _ in PROP_LAYOUT] + [OBSTACLE_BOX_NAME])
 
+# Default ray-cast targets: door_nav_env_cfg's room (walls/door/furniture/obstacle box).
+# obstacle_course_env_cfg.py's longer corridor has different prop names (pillars/barrier/
+# ramps, no referenced furniture), so it passes its own target_prim_exprs instead.
+_DEFAULT_TARGET_PRIM_EXPRS: tuple[str, ...] = (
+    "{ENV_REGEX_NS}/Wall.*",
+    "{ENV_REGEX_NS}/Door",
+    "{ENV_REGEX_NS}/(" + _PROP_NAME_ALTERNATION + ")",
+)
 
-def build_lidar_cfg(prim_path: str = "{ENV_REGEX_NS}/Robot/base") -> MultiMeshRayCasterCfg:
-    """Horizontal 360-degree scan against this env's own walls/door/furniture/obstacle.
+
+def build_lidar_cfg(
+    prim_path: str = "{ENV_REGEX_NS}/Robot/base",
+    target_prim_exprs: tuple[str, ...] = _DEFAULT_TARGET_PRIM_EXPRS,
+) -> MultiMeshRayCasterCfg:
+    """Horizontal 360-degree scan against this env's own static geometry.
 
     All ray-cast targets use env-local regex patterns (via {ENV_REGEX_NS}) and
     track_mesh_transforms=False since the room geometry never moves after spawn --
@@ -45,11 +57,7 @@ def build_lidar_cfg(prim_path: str = "{ENV_REGEX_NS}/Robot/base") -> MultiMeshRa
         prim_path=prim_path,
         offset=MultiMeshRayCasterCfg.OffsetCfg(pos=LIDAR_LOCAL_POSITION),
         ray_alignment="yaw",
-        mesh_prim_paths=[
-            target(prim_expr="{ENV_REGEX_NS}/Wall.*", track_mesh_transforms=False),
-            target(prim_expr="{ENV_REGEX_NS}/Door", track_mesh_transforms=False),
-            target(prim_expr="{ENV_REGEX_NS}/(" + _PROP_NAME_ALTERNATION + ")", track_mesh_transforms=False),
-        ],
+        mesh_prim_paths=[target(prim_expr=expr, track_mesh_transforms=False) for expr in target_prim_exprs],
         pattern_cfg=patterns.LidarPatternCfg(
             channels=1,
             vertical_fov_range=(0.0, 0.0),

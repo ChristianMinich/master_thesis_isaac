@@ -39,3 +39,31 @@ def color_static_geometry(env: ManagerBasedEnv, env_ids: torch.Tensor) -> None:
         _set_display_color(stage, f"{env_prim_path}/{OBSTACLE_BOX_NAME}", OBSTACLE_BOX_COLOR)
         for wall_name in _WALL_NAMES:
             _set_display_color(stage, f"{env_prim_path}/{wall_name}", WALL_COLOR)
+
+
+# -- obstacle-course scene (obstacle_scene_cfg.py) -- distinct per-obstacle colors, same
+# technique, so the RGB camera actually has a color cue for "this is the door" to learn
+# from (see obstacle_observations.py's module docstring on why RGB was kept) rather than
+# every prim rendering as the same default gray.
+_OBSTACLE_WALL_NAMES = ("WallSouth", "WallNorthWest", "WallNorthEast", "WallEast", "WallWest")
+PILLAR_COLOR = (0.3, 0.3, 0.35)
+BARRIER_COLOR = (0.8, 0.3, 0.2)
+RAMP_COLOR = (0.55, 0.42, 0.28)
+
+
+def color_obstacle_course_geometry(env: ManagerBasedEnv, env_ids: torch.Tensor) -> None:
+    """Startup event: same technique as color_static_geometry, for obstacle_scene_cfg.py's
+    corridor -- door, walls, slalom pillars, step-over barrier, and the ramp/platform each
+    get their own distinct color."""
+    from rl.isaac_lab.obstacle_geometry import DOOR_COLOR as OBSTACLE_DOOR_COLOR
+
+    stage = omni.usd.get_context().get_stage()
+    for env_prim_path in env.scene.env_prim_paths:
+        _set_display_color(stage, f"{env_prim_path}/Door", OBSTACLE_DOOR_COLOR)
+        for wall_name in _OBSTACLE_WALL_NAMES:
+            _set_display_color(stage, f"{env_prim_path}/{wall_name}", WALL_COLOR)
+        for pillar_name in ("PillarA", "PillarB"):
+            _set_display_color(stage, f"{env_prim_path}/{pillar_name}", PILLAR_COLOR)
+        _set_display_color(stage, f"{env_prim_path}/Barrier", BARRIER_COLOR)
+        for ramp_name in ("RampUp", "Platform", "RampDown"):
+            _set_display_color(stage, f"{env_prim_path}/{ramp_name}", RAMP_COLOR)
