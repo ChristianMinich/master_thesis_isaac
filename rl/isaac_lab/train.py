@@ -14,6 +14,9 @@ Python -- see the README command block this script's docstring is echoed into):
     train.py --task obstacle_course --stage distill --num_envs 256 --max_iterations 1500 --headless \\
         --teacher_checkpoint rl/isaac_lab/logs/go2_obstacle_course_teacher/2026-.../model_1500.pt
 
+    # terrain_course: single-stage, direct joint control across the mandatory terrain corridor.
+    train.py --task terrain_course --num_envs 1024 --max_iterations 2000 --headless
+
     # Watch it live (GUI + a window showing the student's actual RGB/depth/LiDAR/action
     # data as it trains): drop --headless, add --viz kit, add --live_viz.
     train.py --task obstacle_course --stage distill --num_envs 4 --max_iterations 500 --viz kit --live_viz \\
@@ -29,10 +32,12 @@ from isaaclab.app import AppLauncher
 parser = argparse.ArgumentParser(description="Train PPO on the Go2 door-navigation task")
 parser.add_argument(
     "--task",
-    choices=["door_nav", "obstacle_course"],
+    choices=["door_nav", "obstacle_course", "terrain_course"],
     default="door_nav",
     help="door_nav: steer a pretrained locomotion policy via velocity commands. "
-    "obstacle_course: direct joint-actuator control, learning locomotion from scratch over/around real obstacles.",
+    "obstacle_course: direct joint-actuator control, learning locomotion from scratch over/around real obstacles. "
+    "terrain_course: direct joint-actuator control across a mandatory sequential indoor terrain course "
+    "(wood/carpet/tile/rubber/threshold/beam/uneven/rough/step/ramp/metal, see terrain_geometry.py).",
 )
 parser.add_argument(
     "--stage",
@@ -68,8 +73,8 @@ args_cli, _ = parser.parse_known_args()
 
 if args_cli.vision and args_cli.task != "door_nav":
     raise ValueError("--vision is only implemented for --task door_nav")
-if args_cli.recurrent and args_cli.task == "obstacle_course":
-    raise ValueError("--recurrent is not available for --task obstacle_course (its actor is CNN-based; see agents/rsl_rl_ppo_cfg.py)")
+if args_cli.recurrent and args_cli.task in ("obstacle_course", "terrain_course"):
+    raise ValueError(f"--recurrent is not available for --task {args_cli.task}; see agents/rsl_rl_ppo_cfg.py")
 if args_cli.task == "obstacle_course" and args_cli.stage == "distill" and not args_cli.teacher_checkpoint and not args_cli.resume:
     raise ValueError("--stage distill needs --teacher_checkpoint <stage-1 model_*.pt> (or --resume a distillation run)")
 if args_cli.live_viz and not (args_cli.task == "obstacle_course" and args_cli.stage == "distill"):
@@ -131,9 +136,11 @@ from rl.isaac_lab.agents.rsl_rl_ppo_cfg import (  # noqa: E402
     DoorNavVisionPPORunnerCfg,
     ObstacleCourseDistillationRunnerCfg,
     ObstacleCourseTeacherPPORunnerCfg,
+    TerrainCoursePPORunnerCfg,
 )
 from rl.isaac_lab.door_nav_env_cfg import DoorNavEnvCfg, DoorNavVisionEnvCfg  # noqa: E402
 from rl.isaac_lab.obstacle_course_env_cfg import ObstacleCourseEnvCfg, ObstacleCourseTeacherEnvCfg  # noqa: E402
+from rl.isaac_lab.terrain_course_env_cfg import TerrainCourseEnvCfg  # noqa: E402
 
 
 def _mean_episode_extra(ep_extras: list[dict], key: str) -> float:
@@ -187,6 +194,8 @@ def _attach_console_metrics(runner: OnPolicyRunner, interval: int) -> None:
 def _build_env_cfg(args_cli: argparse.Namespace):
     if args_cli.task == "obstacle_course":
         env_cfg = ObstacleCourseTeacherEnvCfg() if args_cli.stage == "teacher" else ObstacleCourseEnvCfg()
+    elif args_cli.task == "terrain_course":
+        env_cfg = TerrainCourseEnvCfg()
     else:
         env_cfg = DoorNavVisionEnvCfg() if args_cli.vision else DoorNavEnvCfg()
     if args_cli.num_envs is not None:
@@ -199,6 +208,8 @@ def _build_env_cfg(args_cli: argparse.Namespace):
 def _build_agent_cfg(args_cli: argparse.Namespace):
     if args_cli.task == "obstacle_course":
         agent_cfg = ObstacleCourseTeacherPPORunnerCfg() if args_cli.stage == "teacher" else ObstacleCourseDistillationRunnerCfg()
+    elif args_cli.task == "terrain_course":
+        agent_cfg = TerrainCoursePPORunnerCfg()
     elif args_cli.vision:
         agent_cfg = DoorNavVisionPPORunnerCfg()
     elif args_cli.recurrent:

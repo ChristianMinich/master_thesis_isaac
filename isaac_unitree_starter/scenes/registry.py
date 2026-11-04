@@ -9,12 +9,14 @@ from scenes.empty_scene import EmptyScene
 from scenes.garage_scene import GarageScene
 from scenes.room_scene import RoomScene
 from scenes.scanned_room_scene import ScannedRoomScene
+from scenes.terrain_course_scene import TerrainCourseScene
 
 SCENE_REGISTRY: dict[str, type[Scene]] = {
     RoomScene.name: RoomScene,
     EmptyScene.name: EmptyScene,
     GarageScene.name: GarageScene,
     ScannedRoomScene.name: ScannedRoomScene,
+    TerrainCourseScene.name: TerrainCourseScene,
 }
 
 

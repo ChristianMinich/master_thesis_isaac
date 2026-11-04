@@ -14,6 +14,8 @@ Example:
         --checkpoint rl/isaac_lab/logs/go2_obstacle_course_distill/.../model_1500.pt --headless
     evaluate.py --task obstacle_course --stage teacher \\
         --checkpoint rl/isaac_lab/logs/go2_obstacle_course_teacher/.../model_1500.pt --headless
+    evaluate.py --task terrain_course \\
+        --checkpoint rl/isaac_lab/logs/go2_terrain_course/.../model_2000.pt --headless
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from isaaclab.app import AppLauncher
 parser = argparse.ArgumentParser(description="Evaluate a trained Go2 door-navigation policy")
 parser.add_argument(
     "--task",
-    choices=["door_nav", "obstacle_course"],
+    choices=["door_nav", "obstacle_course", "terrain_course"],
     default="door_nav",
     help="Must match how the checkpoint was trained (see train.py --task)",
 )
@@ -53,8 +55,8 @@ args_cli, _ = parser.parse_known_args()
 
 if args_cli.vision and args_cli.task != "door_nav":
     raise ValueError("--vision is only implemented for --task door_nav")
-if args_cli.recurrent and args_cli.task == "obstacle_course":
-    raise ValueError("--recurrent is not available for --task obstacle_course (its actor is CNN-based)")
+if args_cli.recurrent and args_cli.task in ("obstacle_course", "terrain_course"):
+    raise ValueError(f"--recurrent is not available for --task {args_cli.task}")
 
 if args_cli.video or args_cli.vision or (args_cli.task == "obstacle_course" and args_cli.stage == "distill"):
     args_cli.enable_cameras = True  # stage 1 (teacher) has no camera at all; only the distilled student needs it
@@ -88,17 +90,23 @@ from rl.isaac_lab.agents.rsl_rl_ppo_cfg import (  # noqa: E402
     DoorNavVisionPPORunnerCfg,
     ObstacleCourseDistillationRunnerCfg,
     ObstacleCourseTeacherPPORunnerCfg,
+    TerrainCoursePPORunnerCfg,
 )
 from rl.isaac_lab.door_nav_env_cfg import DoorNavEnvCfg_PLAY, DoorNavVisionEnvCfg_PLAY  # noqa: E402
 from rl.isaac_lab.obstacle_course_env_cfg import (  # noqa: E402
     ObstacleCourseEnvCfg_PLAY,
     ObstacleCourseTeacherEnvCfg_PLAY,
 )
+from rl.isaac_lab.terrain_course_env_cfg import TerrainCourseEnvCfg_PLAY  # noqa: E402
 
 if args_cli.task == "obstacle_course":
     from rl.isaac_lab.obstacle_terminations import is_collision, is_fall, is_success  # noqa: E402
     from rl.isaac_lab.obstacle_terminations import pos_error as pos_error_fn  # noqa: E402
     from rl.isaac_lab.obstacle_terminations import yaw_error as yaw_error_fn  # noqa: E402
+elif args_cli.task == "terrain_course":
+    from rl.isaac_lab.terrain_terminations import is_collision, is_fall, is_success  # noqa: E402
+    from rl.isaac_lab.terrain_terminations import pos_error as pos_error_fn  # noqa: E402
+    from rl.isaac_lab.terrain_terminations import yaw_error as yaw_error_fn  # noqa: E402
 else:
     from rl.isaac_lab.terminations import is_collision, is_fall, is_success  # noqa: E402
     from rl.isaac_lab.terminations import pos_error as pos_error_fn  # noqa: E402
@@ -165,6 +173,8 @@ class EpisodeTracker:
 def _build_env_cfg(args_cli: argparse.Namespace):
     if args_cli.task == "obstacle_course":
         env_cfg = ObstacleCourseTeacherEnvCfg_PLAY() if args_cli.stage == "teacher" else ObstacleCourseEnvCfg_PLAY()
+    elif args_cli.task == "terrain_course":
+        env_cfg = TerrainCourseEnvCfg_PLAY()
     else:
         env_cfg = DoorNavVisionEnvCfg_PLAY() if args_cli.vision else DoorNavEnvCfg_PLAY()
     env_cfg.scene.num_envs = args_cli.num_envs
@@ -176,6 +186,8 @@ def _build_env_cfg(args_cli: argparse.Namespace):
 def _build_agent_cfg(args_cli: argparse.Namespace):
     if args_cli.task == "obstacle_course":
         agent_cfg = ObstacleCourseTeacherPPORunnerCfg() if args_cli.stage == "teacher" else ObstacleCourseDistillationRunnerCfg()
+    elif args_cli.task == "terrain_course":
+        agent_cfg = TerrainCoursePPORunnerCfg()
     elif args_cli.vision:
         agent_cfg = DoorNavVisionPPORunnerCfg()
     elif args_cli.recurrent:

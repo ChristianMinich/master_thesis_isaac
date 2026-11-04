@@ -1,0 +1,27 @@
+# Reference baseline (SPEC.md §10): PPO, full scan actor input.
+arm_id: A0
+tier: A
+env: go2_obstacle_v1
+obs_group: policy_scan
+critic_group: critic
+algorithm:
+  name: ppo
+  actor_hidden_dims: [512, 256, 128]
+  critic_hidden_dims: [512, 256, 128]
+  activation: elu
+  init_noise_std: 1.0
+  num_steps_per_env: 48 # raised from 24 for obstacle credit horizon
+  clip_param: 0.2
+  entropy_coef: 0.01 # annealed to 0.005
+  num_learning_epochs: 5
+  num_mini_batches: 4
+  learning_rate: 1.0e-3
+  schedule: adaptive
+  desired_kl: 0.01 # do not change -- does most of the stabilising
+  gamma: 0.995 # raised from 0.99: 1000-step episodes
+  lam: 0.95
+  max_grad_norm: 1.0
+runtime:
+  num_envs: 4096
+  max_iterations: 8000
+  seeds: [0, 1, 2, 3, 4]

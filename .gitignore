@@ -8,6 +8,7 @@ __pycache__/
 # Virtual environments
 venv/
 .venv/
+.venv-analysis/
 
 # Caches
 .pytest_cache/
@@ -37,3 +38,11 @@ isaac_unitree_starter/datasets/
 
 # Large scanned environment assets (hundreds of MB - GitHub hard-rejects >100MB files)
 assets/environment/
+
+# Downloaded/generated surface materials & obstacle props (see assets/ASSET_MANIFEST.md
+# for provenance and how to re-fetch) -- keep assets/robots/ (small, hand-authored) tracked
+assets/materials/
+assets/obstacles/
+
+# Vendored third-party repos cloned for reference (own git history, not ours to commit)
+third_party/

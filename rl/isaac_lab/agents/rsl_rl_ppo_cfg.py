@@ -12,6 +12,12 @@ RGB group alongside "actor"'s proprioception/LiDAR; critic stays a plain MLP on 
 privileged "critic" group only (an oracle critic gains nothing from pixels it doesn't
 need). Pair with door_nav_env_cfg.DoorNavVisionEnvCfg.
 
+TerrainCoursePPORunnerCfg: plain MLP asymmetric actor-critic (no vision, single stage --
+see terrain_course_env_cfg.py's docstring for why this task doesn't need obstacle_course's
+teacher/student split), for the terrain-course task's from-scratch direct joint control.
+Entropy/learning-rate match ObstacleCourseTeacherPPORunnerCfg's (not DoorNavPPORunnerCfg's)
+since this is likewise learning locomotion from scratch, not steering a pretrained gait.
+
 ObstacleCourseTeacherPPORunnerCfg / ObstacleCourseDistillationRunnerCfg: the two-stage
 pipeline for obstacle_course_env_cfg's direct joint-actuator task (see that module's
 docstring for why two stages -- matching the teacher-student pattern the vision-based
@@ -143,6 +149,45 @@ class DoorNavVisionPPORunnerCfg(DoorNavPPORunnerCfg):
                 activation="elu",
             ),
         )
+
+
+@configclass
+class TerrainCoursePPORunnerCfg(RslRlOnPolicyRunnerCfg):
+    """Single-stage MLP actor-critic for the terrain-course task. Pair with
+    TerrainCourseEnvCfg."""
+
+    num_steps_per_env = 24
+    max_iterations = 2000
+    save_interval = 50
+    experiment_name = "go2_terrain_course"
+    empirical_normalization = False
+    obs_groups = _OBS_GROUPS
+
+    actor = RslRlMLPModelCfg(
+        hidden_dims=[256, 256, 128],
+        activation="elu",
+        obs_normalization=True,
+        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0),
+    )
+    critic = RslRlMLPModelCfg(
+        hidden_dims=[256, 256, 128],
+        activation="elu",
+        obs_normalization=True,
+    )
+    algorithm = RslRlPpoAlgorithmCfg(
+        value_loss_coef=1.0,
+        use_clipped_value_loss=True,
+        clip_param=0.2,
+        entropy_coef=0.01,
+        num_learning_epochs=5,
+        num_mini_batches=4,
+        learning_rate=5.0e-4,
+        schedule="adaptive",
+        gamma=0.99,
+        lam=0.95,
+        desired_kl=0.01,
+        max_grad_norm=1.0,
+    )
 
 
 @configclass
