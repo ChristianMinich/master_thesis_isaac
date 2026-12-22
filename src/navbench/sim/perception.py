@@ -153,16 +153,9 @@ class CameraTargetDetector:
         (see ``__init__``)."""
         import numpy as np
         from isaacsim.sensors.experimental.rtx import parse_generic_model_output_data
+        from robots.go2.sensor_manager import lidar_points
 
         raw, _ = self._lidar_sensor.get_data("generic-model-output")
-        gmo = parse_generic_model_output_data(raw)
-        n = int(gmo.numElements)
-        if n == 0:
-            return math.inf
-        x = np.asarray(gmo.x[:n], dtype=np.float32)
-        y = np.asarray(gmo.y[:n], dtype=np.float32)
-        z = np.asarray(gmo.z[:n], dtype=np.float32)
-        ranges = np.sqrt(x**2 + y**2 + z**2)
-        if ranges.size == 0:
-            return math.inf
-        return float(ranges.min())
+        ranges = np.linalg.norm(lidar_points(parse_generic_model_output_data(raw)), axis=-1)
+        ranges = ranges[ranges > 1e-3]  # beams without a return report zero
+        return float(ranges.min()) if ranges.size else math.inf

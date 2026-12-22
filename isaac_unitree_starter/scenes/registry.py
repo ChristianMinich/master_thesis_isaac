@@ -10,6 +10,7 @@ from scenes.garage_scene import GarageScene
 from scenes.room_scene import RoomScene
 from scenes.scanned_room_scene import ScannedRoomScene
 from scenes.terrain_course_scene import TerrainCourseScene
+from scenes.vr_lab_scene import VrLabScene
 
 SCENE_REGISTRY: dict[str, type[Scene]] = {
     RoomScene.name: RoomScene,
@@ -17,6 +18,7 @@ SCENE_REGISTRY: dict[str, type[Scene]] = {
     GarageScene.name: GarageScene,
     ScannedRoomScene.name: ScannedRoomScene,
     TerrainCourseScene.name: TerrainCourseScene,
+    VrLabScene.name: VrLabScene,
 }
 
 

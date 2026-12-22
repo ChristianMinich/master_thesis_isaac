@@ -32,7 +32,7 @@ import random
 
 import omni.usd
 from isaacsim.core.experimental.utils.stage import define_prim
-from pxr import Gf, UsdGeom, UsdLux, UsdPhysics
+from pxr import Gf, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 from core.scene import Scene, SceneInfo
 
@@ -85,6 +85,7 @@ GOAL_ZONE_X_END = 10.40
 
 END_WALL_X = GOAL_ZONE_X_END + 0.6
 START_WALL_X = SPAWN_X_START - 0.6
+GOAL_POSITION = [9.7, 0.0, 0.0]
 
 # -- colors, one per surface (matches terrain_geometry.py's constants) --
 WOOD_COLOR = (0.55, 0.35, 0.18)
@@ -102,7 +103,35 @@ GOAL_COLOR = (0.2, 0.7, 0.9)
 NEUTRAL_FLOOR_COLOR = (0.65, 0.65, 0.65)
 WALL_COLOR = (0.6, 0.6, 0.6)
 
+# -- friction per surface (copied from rl/isaac_lab/terrain_geometry.py's defaults), keyed by
+# color because every surface already has its own; NEUTRAL covers spawn/obstacle/goal pads --
+FRICTION_BY_COLOR = {
+    NEUTRAL_FLOOR_COLOR: 0.8,
+    WOOD_COLOR: 0.6,
+    CARPET_COLOR: 1.0,
+    TILE_COLOR: 0.35,
+    RUBBER_COLOR: 1.15,
+    THRESHOLD_COLOR: 0.8,
+    BEAM_COLOR: 0.8,
+    UNEVEN_COLOR: 0.7,
+    ROUGH_COLOR: 0.7,
+    PLATFORM_COLOR: 0.7,
+    RAMP_COLOR: 0.9,
+    METAL_COLOR: 0.5,
+}
+
 _PAD_THICKNESS = 0.10
+
+
+def _bind_friction(prim, friction: float) -> None:
+    """Bind a (shared, per-value) rigid-body friction material to one collider."""
+    stage = prim.GetStage()
+    material = UsdShade.Material.Define(stage, f"/World/PhysicsMaterials/mu_{round(friction * 100):03d}")
+    api = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
+    api.CreateStaticFrictionAttr(friction)
+    api.CreateDynamicFrictionAttr(friction)
+    api.CreateRestitutionAttr(0.0)
+    UsdShade.MaterialBindingAPI.Apply(prim).Bind(material, UsdShade.Tokens.weakerThanDescendants, "physics")
 
 
 def _add_box(prim_path: str, center, dimensions, color, rotate_y_deg: float = 0.0) -> None:
@@ -121,6 +150,8 @@ def _add_box(prim_path: str, center, dimensions, color, rotate_y_deg: float = 0.
     xform.AddScaleOp().Set(Gf.Vec3f(dimensions[0], dimensions[1], dimensions[2]))
 
     UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+    if color in FRICTION_BY_COLOR:
+        _bind_friction(cube.GetPrim(), FRICTION_BY_COLOR[color])
 
 
 def _pad(prim_path: str, x_start: float, x_end: float, z_top: float, color, width: float = SEGMENT_WIDTH) -> None:
@@ -185,6 +216,8 @@ class TerrainCourseScene(Scene):
             assets_root_path="",
             default_spawn_position=list(DEFAULT_SPAWN_POSITION),
             bounds_half_extent=((END_WALL_X - START_WALL_X) / 2.0, LATERAL_HALF),
+            bounds_center=((END_WALL_X + START_WALL_X) / 2.0, 0.0),
+            goal_position=list(GOAL_POSITION),
         )
 
     def _build_lighting(self) -> None:
@@ -213,7 +246,8 @@ class TerrainCourseScene(Scene):
         _add_box("/World/Course/WallStart", (START_WALL_X, 0.0, h / 2.0), (t, 2 * hy, h), WALL_COLOR)
         _add_box("/World/Course/GoalWall", (END_WALL_X, 0.0, h / 2.0), (t, 2 * hy, h), GOAL_COLOR)
 
-        _pad("/World/Course/Pad_Spawn", SPAWN_X_START, SPAWN_X_END, 0.0, NEUTRAL_FLOOR_COLOR)
+        # Runs to the wall itself: stopping at SPAWN_X_START left a 0.5 m hole the hind feet fell into.
+        _pad("/World/Course/Pad_Spawn", START_WALL_X, SPAWN_X_END, 0.0, NEUTRAL_FLOOR_COLOR)
 
     def _build_stage1_surfaces(self) -> None:
         _pad("/World/Course/Pad_Wood", SPAWN_X_END, WOOD_X_END, 0.0, WOOD_COLOR)
@@ -260,4 +294,4 @@ class TerrainCourseScene(Scene):
 
     def _build_final_stretch(self) -> None:
         _pad("/World/Course/Pad_Metal", RAMP_DOWN_X_END, METAL_X_END, 0.0, METAL_COLOR)
-        _pad("/World/Course/Pad_Goal", METAL_X_END, GOAL_ZONE_X_END, 0.0, NEUTRAL_FLOOR_COLOR)
+        _pad("/World/Course/Pad_Goal", METAL_X_END, END_WALL_X, 0.0, NEUTRAL_FLOOR_COLOR)

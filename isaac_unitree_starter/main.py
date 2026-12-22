@@ -34,6 +34,12 @@ parser.add_argument(
     action="store_true",
     help="Open a live 2D window showing the captured RGB, depth, and top-down LiDAR data",
 )
+parser.add_argument(
+    "--locomotion",
+    choices=("flat", "rough"),
+    default="flat",
+    help="Low-level gait: 'flat' (bundled policy) or 'rough' (needed to cross --scene terrain_course)",
+)
 args, _unknown = parser.parse_known_args()
 
 # Loading a saved scene must happen as part of SimulationApp's own startup (via the
@@ -102,7 +108,7 @@ def main() -> None:
     spawn_position, bounds_half_extent = _resolve_spawn(args)
 
     print(">>> [go2] spawning Go2Robot (policy + sensors + logger)", flush=True)
-    go2 = Go2Robot(position=spawn_position)
+    go2 = Go2Robot(position=spawn_position, locomotion=args.locomotion)
     print(">>> [go2] Go2Robot spawned", flush=True)
 
     viewer = _build_viewer(args)

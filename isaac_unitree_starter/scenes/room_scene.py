@@ -114,6 +114,7 @@ class RoomScene(Scene):
             assets_root_path=assets_root_path,
             default_spawn_position=list(DEFAULT_SPAWN_POSITION),
             bounds_half_extent=(ROOM_HALF_X, ROOM_HALF_Y),
+            camera_points=((3.5, -2.6, 2.6), (-3.5, 2.6, 2.6), (3.5, 2.6, 2.6), (-3.5, -2.6, 2.6)),
         )
 
     def _build_walls(self) -> None:

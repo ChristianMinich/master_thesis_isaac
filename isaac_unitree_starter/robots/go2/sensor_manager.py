@@ -79,6 +79,19 @@ def transform_prim_paths(base_link_path: str) -> dict[str, str]:
     }
 
 
+def lidar_points(gmo) -> np.ndarray:
+    """(N, 3) Cartesian points in the sensor frame from a parsed generic-model-output buffer."""
+    n = int(gmo.numElements)
+    x, y, z = (np.asarray(values[:n], dtype=np.float32) for values in (gmo.x, gmo.y, gmo.z))
+    if gmo.elementsCoordsType.name == "SPHERICAL":
+        # RTX LiDAR's native format: x/y/z hold azimuth [deg], elevation [deg], range [m].
+        azimuth, elevation, distance = np.radians(x), np.radians(y), z
+        x = distance * np.cos(elevation) * np.cos(azimuth)
+        y = distance * np.cos(elevation) * np.sin(azimuth)
+        z = distance * np.sin(elevation)
+    return np.stack([x, y, z], axis=-1)
+
+
 class SensorManager:
     """Owns and reads the Go2's RGB/depth camera, LiDAR, IMU, and foot contact sensors."""
 
@@ -177,11 +190,8 @@ class SensorManager:
                 "intensity": np.zeros((0,), dtype=np.float32),
                 "num_points": 0,
             }
-        x = np.asarray(gmo.x[:n], dtype=np.float32)
-        y = np.asarray(gmo.y[:n], dtype=np.float32)
-        z = np.asarray(gmo.z[:n], dtype=np.float32)
-        points = np.stack([x, y, z], axis=-1)
-        range_m = np.sqrt(x**2 + y**2 + z**2).astype(np.float32)
+        points = lidar_points(gmo)
+        range_m = np.linalg.norm(points, axis=-1).astype(np.float32)
         scalar = np.asarray(gmo.scalar, dtype=np.float32) if gmo.scalar is not None else None
         intensity = scalar[:n] if scalar is not None and len(scalar) >= n else np.zeros((n,), dtype=np.float32)
         return {"points": points, "range": range_m, "intensity": intensity, "num_points": n}

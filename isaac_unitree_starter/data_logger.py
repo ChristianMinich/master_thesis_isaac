@@ -51,7 +51,9 @@ class DataLogger:
         transform_prim_paths: dict[str, str],
         session_root: str = DEFAULT_RECORDINGS_ROOT,
         extra_metadata: dict | None = None,
+        lidar_stride: int = 1,
     ) -> None:
+        self._lidar_stride = lidar_stride  # keep every n-th return; a raw scan is ~430k points
         self._dof_names = list(dof_names)
         self._foot_names = list(foot_names)
         self._transform_prim_paths = dict(transform_prim_paths)
@@ -66,6 +68,11 @@ class DataLogger:
         self._csv_file = None
         self._csv_writer = None
         self._step_in_session = 0
+
+    @property
+    def session_dir(self) -> str | None:
+        """Directory of the current (or most recent) session."""
+        return self._session_dir
 
     def toggle(self) -> None:
         """Start a new session if idle, or close the current one if recording."""
@@ -167,7 +174,8 @@ class DataLogger:
         base_linvel_wp, base_angvel_wp = go2.policy.robot.get_velocities()
         joint_pos = go2.policy.robot.get_dof_positions().numpy()[0]
         joint_vel = go2.policy.robot.get_dof_velocities().numpy()[0]
-        joint_effort = go2.policy.robot.get_dof_efforts().numpy()[0]
+        # Measured torque; get_dof_efforts() only echoes explicit effort commands, i.e. zeros under position control.
+        joint_effort = go2.policy.robot.get_dof_projected_joint_forces().numpy()[0]
 
         base_pos = base_pos_wp.numpy()[0]
         base_quat = base_quat_wp.numpy()[0]
@@ -233,13 +241,21 @@ class DataLogger:
             row[f"{sensor_name}_tf_quat_z"] = tf_quat[3]
         return row
 
-    def log_step(self, *, step: int, sim_time: float, physics_step: int, go2, sensors, command, action) -> None:
-        """Record one frame of sensor + robot telemetry. No-op if not currently recording."""
-        if not self.is_recording:
-            return
+    def log_step(self, *, step: int, sim_time: float, physics_step: int, go2, sensors, command, action, with_exteroception: bool = True) -> dict | None:
+        """Record one frame of sensor + robot telemetry. No-op if not currently recording.
 
-        camera_reading = sensors.read_camera()
-        lidar_reading = sensors.read_lidar()
+        With `with_exteroception=False` only the telemetry row is written (empty rgb/depth/
+        lidar filenames), so proprioception can be logged faster than camera and LiDAR.
+        Returns what was read as {"row", "camera", "lidar"}, or None if not recording.
+        """
+        if not self.is_recording:
+            return None
+
+        camera_reading = sensors.read_camera() if with_exteroception else {"rgb": None, "depth": None}
+        lidar_reading = sensors.read_lidar() if with_exteroception else {"num_points": 0}
+        if self._lidar_stride > 1 and lidar_reading["num_points"] > 0:
+            lidar_reading = {k: v[:: self._lidar_stride] for k, v in lidar_reading.items() if k != "num_points"}
+            lidar_reading["num_points"] = len(lidar_reading["points"])
         imu_reading = sensors.read_imu()
         contact_readings = sensors.read_foot_contacts()
 
@@ -260,3 +276,4 @@ class DataLogger:
         self._csv_writer.writerow(row)
         self._csv_file.flush()
         self._step_in_session += 1
+        return {"row": row, "camera": camera_reading, "lidar": lidar_reading}
